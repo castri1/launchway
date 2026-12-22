@@ -110,7 +110,6 @@ describe("readUvLock", () => {
 
 describe("readUvLock's isolation", () => {
   it("ignores the repository's uv settings, project and virtual environment, and leaves no folder behind", () => {
-    const before = readdirSync(tmpdir()).filter((name) => name.startsWith("launchway-check-uv-"));
     // Each of these would make uv fail, or pick another Python, if it read them.
     const root = repository({
       "uv.lock": GOOD,
@@ -122,9 +121,18 @@ describe("readUvLock's isolation", () => {
       VIRTUAL_ENV: path.join(root, ".venv"),
       UV_CONFIG_FILE: path.join(root, "uv.toml"),
     };
-    expect(checkUvLock(readUvLock(root, "uv.lock", env))).toEqual({ packages: 4, problems: [] });
-    const after = readdirSync(tmpdir()).filter((name) => name.startsWith("launchway-check-uv-"));
-    expect(after).toEqual(before);
+    // A temp folder of its own: other test files run at the same time and use the shared one.
+    const ownTmp = mkdtempSync(path.join(tmpdir(), "uv-lock-isolation-"));
+    const sharedTmp = process.env.TMPDIR;
+    process.env.TMPDIR = ownTmp;
+    try {
+      expect(checkUvLock(readUvLock(root, "uv.lock", env))).toEqual({ packages: 4, problems: [] });
+      expect(readdirSync(ownTmp)).toEqual([]);
+    } finally {
+      if (sharedTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = sharedTmp;
+      rmSync(ownTmp, { recursive: true, force: true });
+    }
   });
 
   it("needs .python-version", () => {
