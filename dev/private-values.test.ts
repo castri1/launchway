@@ -521,14 +521,17 @@ describe("dev/release/scan.ts, publish.yml's scan job", () => {
     }
   };
 
-  test("requires the values", () => {
-    const dir = folder(path.join(work, "scan-empty"), { "demo.tgz": demo({ "a.js": "x" }) });
+  test("scans without values: the general rules still apply", () => {
+    const clean = folder(path.join(work, "scan-empty"), { "demo.tgz": demo({ "a.js": "x" }) });
     assert.equal(
-      quietly(() => scanMain(["--tarballs", dir], {})),
-      1,
+      quietly(() => scanMain(["--tarballs", clean], {})),
+      0,
     );
+    const leaky = folder(path.join(work, "scan-empty-leak"), {
+      "demo.tgz": demo({ "a.js": "const account = '987654321098';" }),
+    });
     assert.equal(
-      quietly(() => scanMain(["--tarballs", dir], { LAUNCHWAY_PRIVATE_VALUES: "\n" })),
+      quietly(() => scanMain(["--tarballs", leaky], {})),
       1,
     );
   });
@@ -593,13 +596,9 @@ describe("dev/release/scan.ts, publish.yml's scan job", () => {
     }
   });
 
-  test("publish.yml: the secret only on the scan step of a scan job that builds nothing", () => {
+  test("publish.yml: no secret anywhere, and a scan job that builds nothing", () => {
     const workflow = readFileSync(path.join(ROOT, ".github/workflows/publish.yml"), "utf8");
-    const line = `          LAUNCHWAY_PRIVATE_VALUES: \${{ secrets.LAUNCHWAY_PRIVATE_VALUES }}`;
-    const uses = [...workflow.matchAll(/^.*LAUNCHWAY_PRIVATE_VALUES.*$/gm)]
-      .map((m) => m[0])
-      .filter((text) => !text.trimStart().startsWith("#"));
-    assert.deepEqual(uses, [line]);
+    assert.doesNotMatch(workflow, /secrets\./);
     const job = (name: string) => {
       const start = workflow.indexOf(`\n  ${name}:\n`);
       assert.ok(start > 0, name);
@@ -609,8 +608,6 @@ describe("dev/release/scan.ts, publish.yml's scan job", () => {
     const scan = job("scan");
     assert.match(scan, /\n {4}needs: verify\n/);
     assert.match(job("publish"), /\n {4}needs: scan\n/);
-    const step = 'run: node dev/release/scan.ts --tarballs "$RUNNER_TEMP/launchway-tarballs"\n';
-    assert.ok(scan.endsWith(`env:\n${line}\n        ${step}`), scan);
     // Nothing installed or built in the scan job.
     const runs = [...scan.matchAll(/run: (.*)$/gm)].map((m) => m[1]);
     assert.deepEqual(runs, [
@@ -619,7 +616,6 @@ describe("dev/release/scan.ts, publish.yml's scan job", () => {
     for (const forbidden of [/pnpm/, /\bnpm /, /setup-uv/, /^\s+cache:/m]) {
       assert.doesNotMatch(scan, forbidden);
     }
-    assert.ok(!job("verify").includes("LAUNCHWAY_PRIVATE_VALUES: $"));
   });
 });
 

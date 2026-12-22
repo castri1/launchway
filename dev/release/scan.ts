@@ -1,16 +1,17 @@
 /**
- * Scans the tarballs a release publishes for private values, with LAUNCHWAY_PRIVATE_VALUES
- * required (dev/private-values.ts, scanTarball): only regular UTF-8 files and folders under
+ * Scans the tarballs a release publishes for private values (dev/private-values.ts, scanTarball),
+ * plus LAUNCHWAY_PRIVATE_VALUES when it is set: only regular UTF-8 files and folders under
  * package/, and none of the values, nor an unknown account ID, a real email address or a stray
  * GitHub owner, in any path or file. Messages name a value by its position, never by its text.
  *
  *   LAUNCHWAY_PRIVATE_VALUES=<values> node dev/release/scan.ts --tarballs <dir>
  *
- * publish.yml runs it in its scan job, between verify (which builds and packs without the secret)
- * and publish: that job installs and builds nothing, and gives the secret to this step only. So
- * the process holding the values runs no code but this file, dev/private-values.ts and
- * dev/tarball.ts, which use only Node.js built-ins. It exits 1 if the variable is empty, if <dir>
- * holds no tarball or anything but tarballs, or if any tarball fails.
+ * publish.yml runs it in its scan job, between verify and publish, without an exact list: the
+ * tarballs are built only from this public repository, so a value of a private deployment can
+ * only reach them after it was committed here, where checks.yml's general rules would already
+ * have caught it. The job installs and builds nothing; this file, dev/private-values.ts and
+ * dev/tarball.ts use only Node.js built-ins. It exits 1 if <dir> holds no tarball or anything
+ * but tarballs, or if any tarball fails.
  */
 import { readdirSync } from "node:fs";
 import path from "node:path";
@@ -47,12 +48,12 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv = process.e
   });
   if (values.tarballs === undefined) {
     console.error(
-      `Usage: ${PRIVATE_VALUES_VARIABLE}=<values> node dev/release/scan.ts --tarballs <dir>`,
+      `Usage: [${PRIVATE_VALUES_VARIABLE}=<values>] node dev/release/scan.ts --tarballs <dir>`,
     );
     return 2;
   }
   try {
-    const rules = scanRules(launchwayRepository(), true, env, (text) =>
+    const rules = scanRules(launchwayRepository(), false, env, (text) =>
       console.log(`${NAME}: ${text}`),
     );
     const dir = path.resolve(values.tarballs);

@@ -34,8 +34,8 @@ npmjs unless it runs in `publish.yml` for a `v*` tag, with provenance.
 
 3. **verify** runs (about as long as `checks` plus `e2e`): the repository is public,
    the tag is on main and is `v` + every package's version, then `pnpm check`, `pnpm e2e`, and
-   it packs the tarballs (their SHA-256 are in the run's summary). Then **scan** checks them
-   against the secret `LAUNCHWAY_PRIVATE_VALUES` (one-time setup, step 3).
+   it packs the tarballs (their SHA-256 are in the run's summary). Then **scan** checks those
+   exact tarballs again (only UTF-8 files; no unknown account ID or real email address).
 
 4. **Approve.** The publish job waits for the `npm` environment: open the run, **Review
    deployments**, tick `npm`, **Approve and deploy**. It publishes the tarballs verify made,
@@ -56,7 +56,7 @@ public.
 
 ## One-time setup (the owner)
 
-Do these in order. Steps 5 to 7 must happen within two days, because npm expires a trusted
+Do these in order. Steps 5 and 6 must happen within two days, because npm expires a trusted
 publisher that has not published within 48 hours of being created.
 
 1. **Make `castri1/launchway` public.** npm records provenance only for packages published from
@@ -67,29 +67,10 @@ publisher that has not published within 48 hours of being created.
      pushes the tag and approves.
    - Deployment branches and tags: **Selected branches and tags**, add a tag rule `v*`.
    - No secrets and no variables.
-3. **Create the repository secret `LAUNCHWAY_PRIVATE_VALUES`** (Settings → Secrets and
-   variables → Actions → New repository secret; a repository secret, not one of the `npm`
-   environment, since the verify job reads it). The owner sets it and keeps it current. Put one
-   value per line (commas also separate values): every value of a deployment that uses Launchway
-   and must never appear in a package, such as its AWS account IDs, its company's email domain
-   and its private GitHub organization. `publish.yml` gives it only to the scan step of its
-   `scan` job, which installs and builds nothing and runs `dev/release/scan.ts` on the tarballs
-   `verify` packed: it fails the release while the secret is empty or missing, and fails it if
-   any tarball contains one of the values (in a file or a path), naming only the tarball entry
-   and the value's position in the list, never the value. To run the same scan locally, set the
-   variable in your shell, with your values (add `--require-private-values` to make an empty one
-   fail):
-
-   ```bash
-   LAUNCHWAY_PRIVATE_VALUES=$'111111111111\nexample.com' pnpm check:packages
-   ```
-
-   Without it, `pnpm check:packages` uses only its general rules (unknown account IDs, real
-   email addresses, the GitHub owner, files that aren't UTF-8 text).
-4. **Protect the release tags** (recommended): Settings → Rules → Rulesets → New tag ruleset,
+3. **Protect the release tags** (recommended): Settings → Rules → Rulesets → New tag ruleset,
    target `v*`, restrict creations, updates and deletions, with `castri1` (or Repository admin)
    as the only bypass. A pushed release tag then never moves.
-5. **Make sure every package exists on npm.** npm adds a trusted publisher only to a package
+4. **Make sure every package exists on npm.** npm adds a trusted publisher only to a package
    that exists. `create-launchway` exists (as the staged placeholder `0.0.0-stage`); the eleven
    `@launchway/*` packages don't yet. Create each the way `create-launchway` was created: logged
    in as `castri1` (with 2FA, npm 11.15 or later), in an empty folder with only a
@@ -101,7 +82,7 @@ publisher that has not published within 48 hours of being created.
    `npm view <package> versions`. The packages: `accounts`, `cdk-patterns`, `common`, `config`,
    `flags`, `knowledge`, `nx`, `pipelines`, `platform-shared`, `release`, `repo-checks`. The
    scope `@launchway` belongs to the npm organization `launchway`.
-6. **Add a trusted publisher to each of the twelve packages** (npmjs.com → the package →
+5. **Add a trusted publisher to each of the twelve packages** (npmjs.com → the package →
    Settings → Trusted publishing → GitHub Actions):
 
    | Field | Value |
@@ -120,8 +101,8 @@ publisher that has not published within 48 hours of being created.
    npm trust github <package> --file publish.yml --repo castri1/launchway --env npm --allow-publish
    ```
 
-7. **Release the first version** (above), within two days of step 6.
-8. **After the first publish**, on each package: Settings → Publishing access → **Require
+6. **Release the first version** (above), within two days of step 5.
+7. **After the first publish**, on each package: Settings → Publishing access → **Require
    two-factor authentication and disallow tokens**. Trusted publishing keeps working; no token
    can publish.
 
@@ -135,7 +116,7 @@ again for the new name, and `repository` in the root `package.json` changed, sin
 |---|---|
 | `version.ts`, `versions.ts` | `pnpm packages:version`; the version rules (semver, above 0.0.0, lockstep) |
 | `pack.ts` | Builds and packs every package with `pnpm pack` into a folder (as `pnpm check:packages` does) and scans the tarballs with the general rules; never reads `LAUNCHWAY_PRIVATE_VALUES` |
-| `scan.ts` | `--tarballs <dir>`: scans the tarballs with `LAUNCHWAY_PRIVATE_VALUES` required (`../private-values.ts`, `../tarball.ts`; Node.js built-ins only), in publish.yml's `scan` job |
+| `scan.ts` | `--tarballs <dir>`: scans the tarballs with the general rules, plus `LAUNCHWAY_PRIVATE_VALUES` when it is set (`../private-values.ts`, `../tarball.ts`; Node.js built-ins only), in publish.yml's `scan` job |
 | `publish.ts` | `check-tag <tag>`; `publish --tarballs <dir> --registry <url> [--provenance]`: `pnpm publish <tarball>` for each, dependencies first, skipping versions already published as the same tarball and refusing any published as another |
 | `.github/workflows/publish.yml` | The three jobs above |
 
@@ -152,3 +133,11 @@ as packed.
 `pnpm e2e` publishes through the same `publish.ts` to a local Verdaccio (dev/e2e/README.md), so
 every e2e run tests the order and the tarballs; `pnpm e2e --only install` is the quick one. The
 tests are `node --test dev/release/*.test.ts` (part of `pnpm check:packages`).
+
+## Private values of a deployment
+
+No list of a deployment's values is kept in this repository or its settings. The packages are
+built only from this public repository, so such a value could reach them only after being
+committed here, and `checks.yml` rejects unknown account IDs and real email addresses on every
+change. A maintainer can still scan for an exact list locally:
+`LAUNCHWAY_PRIVATE_VALUES=$'<value>\n<value>' pnpm check:packages --require-private-values`.

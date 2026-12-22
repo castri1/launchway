@@ -6,8 +6,8 @@
 #   verify   read-only: the repository is public (npm records provenance only for public
 #            repositories), the tag is on main and matches every package's version, then
 #            `pnpm check` and `pnpm e2e`, then packs the tarballs and hands them to the next jobs.
-#   scan     installs and builds nothing: scans the tarballs with the secret
-#            LAUNCHWAY_PRIVATE_VALUES (required), the only job and step that gets it.
+#   scan     installs and builds nothing: scans the exact tarballs that will be published
+#            (dev/release/scan.ts: only UTF-8 files, no unknown account ID or real email).
 #   publish  runs in the GitHub environment `npm`, whose required reviewer approves every
 #            publish. It installs nothing: it publishes the verified tarballs with
 #            `pnpm publish <tarball>`, dependencies first, authenticated by GitHub's OIDC token
@@ -157,10 +157,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # The exact list of private values (the repository secret LAUNCHWAY_PRIVATE_VALUES, one value
-  # per line) is checked here, not in verify: this job installs and builds nothing, so while the
-  # secret is in a process, only dev/release/scan.ts and the two files it imports run, with
-  # Node.js built-ins only. Only the scan step gets the secret; scan.ts never prints a value.
+  # Scans the exact tarballs that will be published. The job installs and builds nothing: only
+  # dev/release/scan.ts and the two files it imports run, with Node.js built-ins only. No list of
+  # a deployment's values is needed: the tarballs come only from this public repository.
   scan:
     name: scan
     needs: verify
@@ -187,8 +186,6 @@ jobs:
           path: ${{ runner.temp }}/launchway-tarballs
 
       - name: Scan the tarballs for private values
-        env:
-          LAUNCHWAY_PRIVATE_VALUES: ${{ secrets.LAUNCHWAY_PRIVATE_VALUES }}
         run: node dev/release/scan.ts --tarballs "$RUNNER_TEMP/launchway-tarballs"
 
   publish:
