@@ -1,6 +1,6 @@
 {
   "name": "@launchway/common",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Small helpers for Lambda code: CORS headers for the account's own sites, kebab-case names.",
   "license": "MIT",
   "repository": {
