@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "LaunchwayEvent",
+  "title": "New event",
+  "description": "Adds an event to a domain's contracts: domains/<domain>/libs/contracts/events/<kebab-name>.schema.json, a minimal JSON Schema of the event's detail (a stable id and occurredAt), with source <domain>.<producer> and detail-type <name>. Exports it from the contracts' TypeScript index and Python package, then regenerates their types with the contracts' generate script. Run as `pnpm new event <domain> <EventName> [--producer <project>]`.",
+  "type": "object",
+  "properties": {
+    "domain": {
+      "type": "string",
+      "description": "The domain that owns the event, such as orders. It must exist (pnpm new domain).",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "$default": { "$source": "argv", "index": 0 },
+      "x-prompt": "Domain of the event?"
+    },
+    "name": {
+      "type": "string",
+      "description": "The event name in PascalCase and the past tense, such as OrderCancelled. It is the schema's title and the event's detail-type.",
+      "pattern": "^[A-Z][A-Za-z0-9]*$",
+      "$default": { "$source": "argv", "index": 1 },
+      "x-prompt": "Event name (PascalCase, such as OrderCancelled)?"
+    },
+    "producer": {
+      "type": "string",
+      "description": "The project of the domain that publishes the event, in kebab-case: the event's source is <domain>.<producer>. It may not exist yet. Default: the domain's only project; required when the domain has none or several."
+    },
+    "description": {
+      "type": "string",
+      "description": "The schema's description: what the event means and when it is published. Default: \"The detail of <name>, published by <domain>.<producer>.\""
+    }
+  },
+  "required": ["domain", "name"],
+  "additionalProperties": false
+}

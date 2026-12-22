@@ -1,0 +1,14 @@
+{
+  "extends": "../../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "out-tsc",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": ["main.ts", "src/**/*.ts", "vitest.config.ts"],
+  "references": [<% if (cdkPatternsReference) { %>
+    { "path": "<%= cdkPatternsReference %>" },<% } %>
+    { "path": "../../../../../platform/config" }<% if (kind === "worker") { %>,
+    { "path": "<%= contractsReference %>" }<% } %>
+  ]
+}

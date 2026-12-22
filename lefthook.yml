@@ -1,0 +1,32 @@
+# Git hooks for people and agents alike. Installed by `lefthook install` (run by `pnpm install`).
+# Do not skip them with --no-verify: the same checks run again on every pull request.
+# Docs: https://lefthook.dev
+
+glob_matcher: doublestar
+
+pre-commit:
+  parallel: true
+  jobs:
+    # Blocks the commit if a staged change contains a secret, so it never enters history.
+    # Config: .gitleaks.toml. If a real secret was ever committed anywhere, rotate it.
+    - name: gitleaks
+      run: |
+        if ! command -v gitleaks >/dev/null 2>&1; then
+          echo "gitleaks is not installed. Install it (macOS: brew install gitleaks) and commit again."
+          exit 1
+        fi
+        gitleaks git --pre-commit --staged --ignore-gitleaks-allow --redact --no-banner --verbose
+
+    - name: biome
+      glob: "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json,jsonc}"
+      run: pnpm exec biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+
+    - name: ruff
+      glob: "**/*.{py,pyi}"
+      group:
+        piped: true
+        jobs:
+          - name: ruff-check
+            run: uv run --frozen ruff check --force-exclude {staged_files}
+          - name: ruff-format
+            run: uv run --frozen ruff format --check --force-exclude {staged_files}

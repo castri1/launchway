@@ -1,0 +1,113 @@
+<% if (kind === "worker") { -%>
+import { <%= event.constant %> } from "<%= event.contractsPackage %>";
+<% } -%>
+import { launchwayApp } from "@launchway/cdk-patterns";
+import { config } from "@platform/config";
+import { App } from "aws-cdk-lib";
+import { Match, Template } from "aws-cdk-lib/assertions";
+import { CloudAssembly } from "aws-cdk-lib/cx-api";
+import { afterAll, describe, expect, it } from "vitest";
+import { build<% if (kind === "api") { %>, openApiSchema<% } %> } from "./stack.ts";
+
+// Vitest stops its workers before Node's exit hooks run, where CDK would remove the temporary
+// cdk.out folders of apps synthesized without an outdir: remove them after this file.
+afterAll(() => CloudAssembly.cleanupTemporaryDirectories());
+
+/** Synthesizes every environment, without bundling the Lambda code. */
+function synth() {
+  const app = new App({ context: { "aws:cdk:bundling-stacks": [] } });
+  return launchwayApp({ config, domain: "<%= domain %>", project: "<%= project %>", build, app }).stacks;
+}
+
+const stacks = synth();
+const templates = stacks.map((stack) => Template.fromStack(stack));
+const HANDLER = "<%= handler %>";
+
+describe("<%= project %> infra", () => {
+  it("has one stack per environment, named <%= domain %>-<%= project %>-<environment>", () => {
+    expect(stacks.length).toBeGreaterThan(0);
+    for (const stack of stacks) {
+      expect(stack.stackName).toBe(`<%= domain %>-<%= project %>-${stack.config.name}`);
+    }
+  });
+
+<% if (kind === "api") { -%>
+  it("serves GET /health with IAM authorization", () => {
+    for (const template of templates) {
+      template.hasResourceProperties("AWS::ApiGateway::Resource", { PathPart: "health" });
+      template.hasResourceProperties("AWS::ApiGateway::Method", {
+        HttpMethod: "GET",
+        AuthorizationType: "AWS_IAM",
+      });
+    }
+  });
+
+  it("runs the handler on ARM64, under API Gateway's timeout", () => {
+    for (const template of templates) {
+      template.hasResourceProperties("AWS::Lambda::Function", {
+        Handler: HANDLER,
+        Runtime: "<%= runtime %>",
+        Architectures: ["arm64"],
+        Timeout: 10,
+      });
+    }
+  });
+
+  it("reads request schemas from openapi.yaml", () => {
+    expect(openApiSchema("Health")).toMatchObject({ type: "object" });
+    expect(() => openApiSchema("Missing")).toThrow("components.schemas.Missing");
+  });
+<% } else { -%>
+  it("subscribes to <%= event.name %> and delivers it to the worker's queue", () => {
+    for (const template of templates) {
+      const queues = template.findResources("AWS::SQS::Queue", {
+        Properties: { RedrivePolicy: Match.anyValue() },
+      });
+      expect(Object.keys(queues)).toHaveLength(1);
+      const [workerQueue] = Object.keys(queues);
+      template.hasResourceProperties("AWS::EventsV2::Subscriber", {
+        Name: "<%= domain %>-<%= project %>-<%= subscriptionName %>",
+        FilterConfiguration: {
+          Filters: [
+            {
+              Scope: "DATA",
+              Pattern: JSON.stringify({
+                source: [<%= event.constant %>.source],
+                "detail-type": [<%= event.constant %>.detailType],
+              }),
+            },
+          ],
+        },
+        InvokeConfiguration: Match.objectLike({
+          TargetArn: { "Fn::GetAtt": [workerQueue, "Arn"] },
+        }),
+      });
+    }
+  });
+
+  it("runs the worker on ARM64 with partial batch failures", () => {
+    for (const template of templates) {
+      template.hasResourceProperties("AWS::Lambda::Function", {
+        Handler: HANDLER,
+        Runtime: "<%= runtime %>",
+        Architectures: ["arm64"],
+      });
+      template.hasResourceProperties("AWS::Lambda::EventSourceMapping", {
+        FunctionResponseTypes: ["ReportBatchItemFailures"],
+      });
+    }
+  });
+<% } -%>
+
+  it("tags its resources with the domain and the project", () => {
+    for (const template of templates) {
+      template.hasResourceProperties("AWS::Lambda::Function", {
+        Handler: HANDLER,
+        Tags: Match.arrayWith([
+          { Key: "domain", Value: "<%= domain %>" },
+          { Key: "project", Value: "<%= project %>" },
+        ]),
+      });
+    }
+  });
+});

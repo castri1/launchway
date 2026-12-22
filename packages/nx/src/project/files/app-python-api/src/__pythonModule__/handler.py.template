@@ -1,0 +1,47 @@
+"""<%= project %> API handlers: one function per route (infra/src/stack.ts).
+
+API Gateway's Lambda proxy integration calls them with the request; each returns the response
+with the CORS headers for the request's origin. Add a route: a function here, a function and
+addRoute() in the infra, and the operation in openapi.yaml.
+"""
+
+import json
+import os
+from typing import Any
+
+#: The environment's allowed origins, comma-separated, set by ProjectApi on every handler.
+ALLOWED_ORIGINS_VARIABLE = "ALLOWED_ORIGINS"
+
+
+def get_health(event: dict[str, Any], _context: object) -> dict[str, Any]:
+    """GET /<%= basePath %>/health: answers 200 while the API and its function work."""
+    return response(event, 200, {"status": "ok"})
+
+
+def response(event: dict[str, Any], status_code: int, body: object) -> dict[str, Any]:
+    """A JSON response with the CORS headers for the request's origin."""
+    return {
+        "statusCode": status_code,
+        "headers": {"content-type": "application/json", **cors_headers(origin_of(event))},
+        "body": json.dumps(body),
+    }
+
+
+def origin_of(event: dict[str, Any]) -> str | None:
+    """The request's Origin header, whatever its case."""
+    headers: dict[str, str] = event.get("headers") or {}
+    return next((value for name, value in headers.items() if name.lower() == "origin"), None)
+
+
+def cors_headers(origin: str | None) -> dict[str, str]:
+    """`Vary: Origin` always, and `Access-Control-Allow-Origin` only for an allowed origin.
+
+    The same rule as `corsHeaders()` in `@launchway/common`: the response depends on the
+    request's origin, and only the environment's own sites may read it.
+    """
+    allowed = [
+        o.strip() for o in os.environ.get(ALLOWED_ORIGINS_VARIABLE, "").split(",") if o.strip()
+    ]
+    if origin is None or origin not in allowed:
+        return {"Vary": "Origin"}
+    return {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}

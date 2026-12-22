@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Launchway domain feature flags",
+  "description": "domains/<domain>/infra/flags.json: the domain's feature flags and their value in each environment. DomainFlags deploys it to AWS AppConfig; changing it in a pull request is how a flag is turned on or off.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["flags"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "flags": {
+      "description": "One entry per flag, keyed by its kebab-case name, such as order-item-count.",
+      "type": "object",
+      "propertyNames": {
+        "$comment": "Kebab-case, and within AppConfig's flag keys (^[a-z][a-zA-Z\\d_-]{0,63}$): at most 64 characters.",
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description", "environments"],
+        "properties": {
+          "description": {
+            "description": "What the flag turns on. AppConfig allows up to 1024 characters.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "environments": {
+            "description": "The flag's value per environment of platform/config/environments.ts. An environment that is not listed has the flag off.",
+            "type": "object",
+            "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+            "additionalProperties": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  }
+}

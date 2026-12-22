@@ -1,0 +1,13 @@
+import { join } from "node:path";
+import { DomainFlags, type ProjectStack } from "@launchway/cdk-patterns";
+
+/**
+ * The domain's feature flags and their value in each environment. Turning a flag on or off is a
+ * pull request that changes this file; see README.md.
+ */
+export const FLAGS_FILE = join(import.meta.dirname, "../flags.json");
+
+/** Adds the <%= domain %> domain's shared resources to one environment's stack. */
+export function build(stack: ProjectStack): void {
+  new DomainFlags(stack, "Flags", { file: FLAGS_FILE });
+}

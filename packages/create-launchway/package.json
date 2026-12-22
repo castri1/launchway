@@ -1,0 +1,81 @@
+{
+  "name": "create-launchway",
+  "version": "0.0.0",
+  "description": "Creates a new Launchway repository: asks the few questions only you can answer (environments, AWS accounts, region, GitHub repository, code owners, alert emails), shows what costs money, and writes a repository that passes its checks from the first commit. Works without prompts (flags or an answers file) and has a dry run.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/castri1/launchway.git",
+    "directory": "packages/create-launchway"
+  },
+  "homepage": "https://github.com/castri1/launchway/tree/main/packages/create-launchway#readme",
+  "bugs": {
+    "url": "https://github.com/castri1/launchway/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "create-launchway": "./src/bin/create-launchway.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./package.json": "./package.json"
+    },
+    "bin": {
+      "create-launchway": "./dist/bin/create-launchway.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!**/*.test.ts",
+    "!src/test-helpers.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "nx": {
+    "tags": [
+      "scope:launchway",
+      "type:tool"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "build": {
+        "command": "rm -rf dist && tsc -p tsconfig.build.json && node ../../dev/copy-assets.ts",
+        "options": {
+          "cwd": "{projectRoot}"
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{workspaceRoot}/dev/copy-assets.ts"
+        ],
+        "outputs": [
+          "{projectRoot}/dist"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/config": "catalog:",
+    "@launchway/platform-shared": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

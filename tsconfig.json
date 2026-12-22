@@ -1,0 +1,43 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compileOnSave": false,
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/common"
+    },
+    {
+      "path": "./packages/cdk-patterns"
+    },
+    {
+      "path": "./packages/config"
+    },
+    {
+      "path": "./packages/flags"
+    },
+    {
+      "path": "./packages/platform-shared"
+    },
+    {
+      "path": "./packages/accounts"
+    },
+    {
+      "path": "./packages/pipelines"
+    },
+    {
+      "path": "./packages/repo-checks"
+    },
+    {
+      "path": "./packages/knowledge"
+    },
+    {
+      "path": "./packages/release"
+    },
+    {
+      "path": "./packages/nx"
+    },
+    {
+      "path": "./packages/create-launchway"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "name": "<%= contractsPackage %>",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Event contracts of the <%= domain %> domain: JSON Schemas in events/, with TypeScript types (src/generated) and pydantic models (python/) generated from them.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "nx": {
+    "tags": [
+      "domain:<%= domain %>",
+      "type:contracts"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "test": {
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/domains/<%= domain %>/libs/contracts/python/src/**/*",
+          "{workspaceRoot}/uv.lock",
+          "{workspaceRoot}/pyproject.toml",
+          "{workspaceRoot}/biome.json",
+          {
+            "externalDependencies": [
+              "vitest",
+              "json-schema-to-typescript"
+            ]
+          }
+        ]
+      },
+      "generate": {
+        "command": "node {projectRoot}/scripts/generate.ts",
+        "cache": false
+      }
+    }
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

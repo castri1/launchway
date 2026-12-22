@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "enabledPlugins": {
+    "aws-core@claude-plugins-official": true
+  },
+  "permissions": {
+    "deny": [
+      "Read(.env*)",
+      "Read(!.env.example)",
+      "Read(*.pem)",
+      "Read(*.key)",
+      "Read(~/.aws/credentials)",
+      "Read(~/.aws/sso/cache/**)",
+      "Read(~/.aws/cli/cache/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.npmrc)",
+      "Edit(.env*)",
+      "Write(.env*)",
+      "Edit(~/.aws/**)",
+      "Write(~/.aws/**)",
+      "Bash(pnpm publish*)",
+      "Bash(pnpm * publish*)",
+      "Bash(npm publish*)",
+      "Bash(npx publish*)",
+      "Bash(*dev/release/publish.ts*)",
+      "Bash(npm trust*)",
+      "Bash(npm stage*)",
+      "Bash(git push*--tags*)",
+      "Bash(git push*--follow-tags*)",
+      "Bash(git push * v*)",
+      "Bash(git push * refs/tags/*)",
+      "Bash(gh api*pending_deployments*)",
+      "Bash(*cdk* deploy*)",
+      "Bash(*cdk* destroy*)",
+      "Bash(*cdk* bootstrap*)",
+      "Bash(*launchway-account*)",
+      "Bash(*account:deploy*)",
+      "Bash(*account:bootstrap*)",
+      "Bash(*launchway-release approve*)",
+      "Bash(*release:approve*)",
+      "Bash(aws cloudformation deploy*)",
+      "Bash(aws cloudformation create-stack*)",
+      "Bash(aws cloudformation update-stack*)",
+      "Bash(aws cloudformation delete-stack*)",
+      "Bash(aws cloudformation execute-change-set*)"
+    ],
+    "ask": ["mcp__plugin_aws-core_aws-mcp__aws___run_script"]
+  }
+}

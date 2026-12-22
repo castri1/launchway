@@ -1,0 +1,24 @@
+{
+  "Metadata": { "Launchway::Checks": ["AwsSolutions", "Launchway", "LaunchwaySuppressions"] },
+  "Description": "Fixture: a stack that creates an IAM user, an access key and its links.",
+  "Resources": {
+    "DeployUser": { "Type": "AWS::IAM::User", "Properties": {} },
+    "DeployUserKey": {
+      "Type": "AWS::IAM::AccessKey",
+      "Properties": { "UserName": { "Ref": "DeployUser" } }
+    },
+    "DeployUserInGroup": {
+      "Type": "AWS::IAM::UserToGroupAddition",
+      "Properties": { "GroupName": "deployers", "Users": [{ "Ref": "DeployUser" }] }
+    },
+    "DeployUserPolicy": {
+      "Type": "AWS::IAM::UserPolicy",
+      "Properties": {
+        "UserName": { "Ref": "DeployUser" },
+        "PolicyName": "deploy",
+        "PolicyDocument": { "Version": "2012-10-17", "Statement": [] }
+      }
+    },
+    "Queue": { "Type": "AWS::SQS::Queue", "Properties": {} }
+  }
+}

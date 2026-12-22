@@ -1,0 +1,3095 @@
+===== .claude/settings.json =====
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "enabledPlugins": {
+    "aws-core@claude-plugins-official": true
+  },
+  "permissions": {
+    "deny": [
+      "Read(.env*)",
+      "Read(!.env.example)",
+      "Read(*.pem)",
+      "Read(*.key)",
+      "Read(~/.aws/credentials)",
+      "Read(~/.aws/sso/cache/**)",
+      "Read(~/.aws/cli/cache/**)",
+      "Bash(cdk deploy *)",
+      "Bash(cdk destroy *)",
+      "Bash(cdk bootstrap *)",
+      "Bash(npx cdk deploy *)",
+      "Bash(npx cdk destroy *)",
+      "Bash(npx cdk bootstrap *)",
+      "Bash(npx aws-cdk deploy *)",
+      "Bash(npx aws-cdk destroy *)",
+      "Bash(npx aws-cdk bootstrap *)",
+      "Bash(pnpm cdk deploy *)",
+      "Bash(pnpm cdk destroy *)",
+      "Bash(pnpm cdk bootstrap *)",
+      "Bash(pnpm exec cdk deploy *)",
+      "Bash(pnpm exec cdk destroy *)",
+      "Bash(pnpm exec cdk bootstrap *)",
+      "Bash(pnpm dlx cdk deploy *)",
+      "Bash(pnpm dlx aws-cdk deploy *)",
+      "Bash(pnpm account:deploy *)",
+      "Bash(pnpm account:bootstrap *)",
+      "Bash(pnpm run account:deploy *)",
+      "Bash(pnpm run account:bootstrap *)",
+      "Edit(.env*)",
+      "Write(.env*)",
+      "Read(~/.ssh/**)",
+      "Edit(~/.aws/**)",
+      "Write(~/.aws/**)",
+      "Bash(*cdk* deploy*)",
+      "Bash(*cdk* destroy*)",
+      "Bash(*cdk* bootstrap*)",
+      "Bash(aws cloudformation deploy*)",
+      "Bash(aws cloudformation create-stack*)",
+      "Bash(aws cloudformation update-stack*)",
+      "Bash(aws cloudformation delete-stack*)",
+      "Bash(aws cloudformation execute-change-set*)",
+      "Bash(*launchway-account*)",
+      "Bash(*accounts/scripts/account.ts*)",
+      "Bash(*launchway-release approve*)",
+      "Bash(*release:approve*)"
+    ],
+    "ask": ["mcp__plugin_aws-core_aws-mcp__aws___run_script"]
+  }
+}
+
+===== .claude/skills/well-architected/SKILL.md =====
+---
+name: well-architected
+description: Reviews a Launchway project or a pending change against the six AWS Well-Architected pillars the way this repository does it - pattern secure defaults, cdk-nag results and suppressions, the knowledge catalog, the cost rules and each project's "Well-Architected notes". Use for "/well-architected <project>", before a project's first prod release, when a project's architecture changes, or when asked to check a change for security, reliability or cost concerns.
+---
+
+# /well-architected
+
+Reviews one project (`/well-architected orders-api`) or, with no argument, the current change
+(the projects its changed files belong to). Read-only: never deploy, never change AWS, never turn
+on a cost switch. The output is a report; fixes are proposed, not applied, unless the person asks.
+
+## 1. Scope
+
+- **Project:** call `describe_project` on the `launchway` MCP server. If its tools are not
+  loaded (for example in a subagent), read `docs/catalog/catalog.json`. Run
+  `pnpm synth <nx.infra>` first (the catalog's `projects[x].nx.infra`, such as
+  `pnpm synth orders-api-infra`), then `pnpm knowledge --check`. If the check fails, say the
+  catalog is stale and ask before running `pnpm knowledge` (it rewrites `docs/catalog/`).
+- **Change:** list changed files (`git diff --name-only main...` plus uncommitted ones) and call
+  `who_owns` on each to find the projects, libraries and domains touched. A change to
+  the `@launchway/*` versions (`pnpm launchway update`) or to `platform/config` affects every
+  project: say so.
+
+## 2. Evidence (read it; don't guess)
+
+| Source | What to look at |
+|---|---|
+| Catalog (`describe_project`, `find_event`) | Routes with `auth` and `bodyValidated`; stores with `accessedBy`, `deletionProtection`, `pointInTimeRecovery`; subscriptions and their dead-letter queues; functions (`architecture`, `inVpc`, `memoryMb`, `timeoutSeconds`, triggers); `alarms`; `suppressions` with `declaredAt`; event edges; `warnings` |
+| `infra/src/*.ts` | Which `@launchway/cdk-patterns` it uses. Plain CDK in place of a pattern loses that pattern's defaults: check each one by hand |
+| `node_modules/@launchway/cdk-patterns/src/` | The secure defaults themselves: `api.ts` (IAM auth, validation, logs, throttling, CORS, WAF), `function.ts` (ARM64, JSON logs, one-month retention, tracing off by default), `queue-worker.ts` and `events.ts` (DLQ, retries, DLQ alarm), `checks.ts` (`SecureDefaults`: prod deletion protection, PITR, retain) |
+| `<project>/infra/cdk.out/` after `pnpm synth <nx.infra>` | Synth fails on any cdk-nag error, so a passing synth means no open errors. cdk-nag warnings are in `cdk.out/validation-report.json` (`pluginReports`); `aws:cdk:warning` entries in `<stack>.metadata.json` are CDK's own warnings. Accepted findings are the catalog's `suppressions` |
+| `app/` | Error handling, retries and idempotency, what is logged (no personal data), how secrets are read (Secrets Manager only) |
+| `README.md` "Well-Architected notes" | Are the claims still true? Does the change make one false or close a listed gap? |
+| `platform/config/environments.ts`, design.md section 5 "What costs money" | Cost switches (NAT, WAF, CloudTrail, …) and what each costs |
+| `docs/decisions/`, `docs/launchway/decisions/`, `docs/launchway/design.md` sections 2, 5 and 7, and the README's "on purpose" notes | Decisions that already accepted a trade-off: don't re-raise them as findings |
+
+## 3. Depth from the AWS plugin
+
+Only when the person asks for the framework's best-practice IDs, run
+`aws-core:aws-well-architected-review` in quick mode (say "quick review"), with its working
+directory set to a scratch folder outside the repository: it writes report and ledger files.
+Otherwise skip it and say so in the report. **The
+repository's decisions win** where the plugin's advice differs, for example: REST APIs (not HTTP
+APIs), S3 + CloudFront sites (not Amplify), the shared `platform` bus, IAM auth by default,
+AWS-managed keys (no customer-managed KMS keys), NAT `none`, WAF and other paid security modules
+off unless approved. List such differences under "Disagreements", to raise in a pull request;
+never "fix" them.
+
+## 4. What to check, per pillar
+
+- **Operational excellence:** deployed only by pipelines; every async path has a DLQ alarm, and
+  alarms have someone to notify; APIs and functions have error alarms or a stated reason not to;
+  JSON logs with limited retention; tests cover the handlers and the stack.
+- **Security:** every route `AWS_IAM` (or public with a written reason); request bodies
+  validated; CORS only `allowedOrigins`; permissions only from `grant…` (look for hand-written
+  `PolicyStatement`s and `*` resources); data encrypted; no secrets outside Secrets Manager; no
+  personal data in logs; every suppression's reason is specific and still true.
+- **Reliability:** retries and a DLQ on every async hop; consumers idempotent (events can arrive
+  twice); no dual write without an outbox (store, then publish); prod tables have deletion
+  protection and PITR; timeouts consistent (queue visibility ≥ 6 × function timeout; an API handler's timeout below
+  API Gateway's 29-second integration timeout); changes
+  safe in any deploy order (design.md section 6).
+- **Performance efficiency:** ARM64; memory and timeout sized to the work; DynamoDB access by
+  key (no `Scan` on hot paths); batch sizes; VPC only when needed.
+- **Cost optimization:** on-demand billing; nothing with a fixed monthly cost added without
+  explicit human approval (state the cost and say the switch lives in
+  `platform/config/environments.ts`, approved by the platform owners through `CODEOWNERS`);
+  alarms count ($0.10 a month each after the first 10); log retention; no NAT dependency.
+- **Sustainability:** ARM, scale to zero, limited retention, nothing idle or over-provisioned.
+
+## 5. Report
+
+Every finding has evidence as `path:line` (for template facts, cite
+`docs/catalog/catalog.json:<line>` plus the infra line that creates it). Trade-off and Fix are
+only for `attention` and `risk` findings. Keep it short: findings, not a tutorial.
+
+```markdown
+## Well-Architected review: <project or change>
+
+Scope: <projects>. Evidence: catalog, <files read>, synth <passed | failed: …>.
+
+| Pillar | Status | Top item |
+|---|---|---|
+| Operational excellence | ok / attention / risk | … |
+(one row per pillar)
+
+### <Pillar>
+- **[risk | attention | ok]** <finding>. Evidence: `path:line`. Trade-off: favours <pillar> over
+  <pillar>. Fix: <specific change, pattern or command>. Cost: none | about $X a month, needs
+  explicit approval.
+
+### Prioritized fixes
+1. <highest risk first; mark the ones that need human approval>
+
+### Disagreements with repository decisions
+- <plugin advice that the repository decided against, to raise in a pull request>
+
+### README notes to update
+- <claims in the project's "Well-Architected notes" that are now wrong or missing>
+```
+
+===== .editorconfig =====
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+max_line_length = 100
+
+[*.py]
+indent_size = 4
+
+[*.md]
+trim_trailing_whitespace = false
+
+[Makefile]
+indent_style = tab
+
+===== .github/CODEOWNERS =====
+# CODEOWNERS: who must approve changes to which paths.
+#
+# The platform owners own every path below. GitHub ignores owners without write access:
+# give each of them write access to the repository, and replace a person with a team (for
+# example @acme/platform-owners) once the team exists.
+#
+# Syntax: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+# The last matching pattern wins, and patterns are case-sensitive.
+
+# Platform: account setup, environments and cost switches, pipelines.
+/platform/                          @acme/platform @jane
+/platform/config/environments.ts    @acme/platform @jane
+
+# CI, this file, and the security checks. The package manager settings (pnpm-workspace.yaml,
+# .npmrc, pyproject.toml, uv.toml) decide where dependencies are downloaded from.
+/.github/                           @acme/platform @jane
+/lefthook.yml                       @acme/platform @jane
+/.gitleaks.toml                     @acme/platform @jane
+/renovate.json                      @acme/platform @jane
+/pnpm-workspace.yaml                @acme/platform @jane
+/.npmrc                            @acme/platform @jane
+/uv.toml                            @acme/platform @jane
+/package.json                       @acme/platform @jane
+/nx.json                            @acme/platform @jane
+/pyproject.toml                     @acme/platform @jane
+/biome.json                         @acme/platform @jane
+/tsconfig.base.json                 @acme/platform @jane
+/.node-version                      @acme/platform @jane
+/.python-version                    @acme/platform @jane
+/.gitleaksignore                    @acme/platform @jane
+/.oasdiff*                          @acme/platform @jane
+/tools/                             @acme/platform @jane
+
+# Agent instructions and agent permissions.
+/AGENTS.md                          @acme/platform @jane
+/CLAUDE.md                          @acme/platform @jane
+/.claude/                           @acme/platform @jane
+
+# Anything named like IAM, WAF or network, anywhere in the repository.
+*iam*                               @acme/platform @jane
+*Iam*                               @acme/platform @jane
+*IAM*                               @acme/platform @jane
+*waf*                               @acme/platform @jane
+*Waf*                               @acme/platform @jane
+*WAF*                               @acme/platform @jane
+*network*                           @acme/platform @jane
+*Network*                           @acme/platform @jane
+*vpc*                               @acme/platform @jane
+*Vpc*                               @acme/platform @jane
+*VPC*                               @acme/platform @jane
+
+# Domain contracts are owned by their domain (design.md section 6). Add one line per domain
+# once its team exists, for example:
+# /domains/orders/libs/contracts/   @acme/orders-owners
+
+===== .github/workflows/deploy.yml =====
+# Starts the pipelines of the deploy units a merge to main affects, pinned to the merged commit
+# (design.md section 6, "Deciding what to deploy"). The logic is in @launchway/release
+# (`launchway-release ci`).
+#
+# - The job always runs the workflow's own commit (`github.sha`, the head of main): its
+#   dependencies, its tools and this file. A manual run's `sha` and `base` inputs are data only,
+#   checked by a plain shell step (40 hex characters, on main) before anything is installed or
+#   run, then passed to the tools as arguments. Code from another commit never runs with the
+#   devops role: the pipelines build that commit in CodeBuild, not here.
+# - Nothing deploys here: GitHub assumes a role in the devops account that may only start and
+#   read pipelines. That role trusts only refs/heads/main of this repository, so the job has no
+#   GitHub `environment:` (it would change the token's subject).
+# - While platform/config holds placeholder accounts, every run succeeds without starting anything.
+# - Every third-party action is pinned to a full commit SHA; Renovate keeps the pins current.
+
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full SHA of a commit on main to deploy (empty: the latest commit on main)"
+        required: false
+        type: string
+      base:
+        description: "Start only the units changed since this commit (empty: every unit)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  # OIDC token for the devops role.
+  id-token: write
+  # To find the last successful deploy run (the last commit whose pipelines were started).
+  actions: read
+
+# One deploy at a time, and never cancel one that is starting pipelines. A run waiting here is
+# replaced by a newer one; the newer one compares with the last successful run, so no change is skipped.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The start step waits at most 60 minutes in all (the devops role's session is one hour).
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Never `inputs.sha`: only reviewed code on main runs in this job.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          # Full history: Nx compares commits, and the inputs are checked against origin/main.
+          fetch-depth: 0
+
+      # Before any install or tool: the inputs are untrusted text, so they reach the shell only
+      # through the environment and are checked here, by this file's own code.
+      - name: Check the commits to deploy
+        id: commits
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_BASE: ${{ inputs.base }}
+        run: |
+          set -euo pipefail
+          is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          on_main() { git merge-base --is-ancestor "$1" refs/remotes/origin/main; }
+          head="$WORKFLOW_SHA"
+          base=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$INPUT_SHA" ]; then
+              is_sha "$INPUT_SHA" || { echo "::error::The sha input must be a full commit SHA (40 lowercase hex characters)."; exit 1; }
+              head="$INPUT_SHA"
+            fi
+            if [ -n "$INPUT_BASE" ]; then
+              is_sha "$INPUT_BASE" || { echo "::error::The base input must be empty or a full commit SHA (40 lowercase hex characters)."; exit 1; }
+              base="$INPUT_BASE"
+            fi
+          fi
+          on_main "$head" || { echo "::error::$head is not a commit on main. Only commits on main are deployed."; exit 1; }
+          if [ -n "$base" ]; then
+            on_main "$base" || { echo "::error::The base $base is not a commit on main."; exit 1; }
+          fi
+          echo "head=$head" >>"$GITHUB_OUTPUT"
+          echo "base=$base" >>"$GITHUB_OUTPUT"
+
+      # pnpm's version comes from the "packageManager" field of package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      # uv exports each Python project's dependencies when uv.lock changes.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Same uv as the pipelines (UV_VERSION in platform/pipelines/scripts/install-toolchain.sh).
+          version: "0.14.0"
+          enable-cache: true
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Work out which pipelines to start
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ steps.commits.outputs.head }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ steps.commits.outputs.base }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          pnpm exec launchway-release ci plan
+          --event "$EVENT_NAME" --head "$HEAD_SHA" --before "$BEFORE" --base "$BASE"
+          --out "$RUNNER_TEMP/release-plan.json"
+
+      - name: Sign in to the devops account (OIDC)
+        if: steps.plan.outputs.deploy == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ steps.plan.outputs.role-arn }}
+          aws-region: ${{ steps.plan.outputs.region }}
+          role-session-name: deploy-${{ github.run_id }}
+
+      - name: Start the pipelines
+        if: steps.plan.outputs.deploy == 'true'
+        # Every wait fits in the role's one-hour session: the pipelines app, runs its update ended,
+        # and each domain's infra before that domain's projects (at most 30 of those minutes).
+        run: >-
+          pnpm exec launchway-release ci start --plan "$RUNNER_TEMP/release-plan.json"
+          --timeout-minutes 60 --domain-timeout-minutes 30
+
+===== .github/workflows/pr-checks.yml =====
+# Checks on every pull request and on every push to main. Both jobs are meant to be
+# required status checks on main (branch protection): "checks" and "secret-scan".
+#
+# Every third-party action is pinned to a full commit SHA; Renovate keeps the pins current.
+# The gitleaks binary is pinned by version and SHA256 (see the secret-scan job).
+
+name: pr-checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, so the contract check can find the merge-base with origin/main.
+          fetch-depth: 0
+
+      # pnpm's version comes from the "packageManager" field of package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Same uv as the pipelines (UV_VERSION in platform/pipelines/scripts/install-toolchain.sh).
+          version: "0.14.0"
+          # uv reads the Python version from .python-version.
+          enable-cache: true
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Python dependencies
+        # --locked fails if uv.lock doesn't match pyproject.toml (--frozen would not notice).
+        run: uv sync --locked
+
+      - name: Install oasdiff (pinned version, checked by SHA256)
+        run: bash node_modules/@launchway/repo-checks/scripts/install-oasdiff.sh
+
+      # On pull requests, the contract check compares against the merge-base with origin/main.
+      - name: Format check, lint, typecheck, tests and repository checks
+        run: pnpm check
+
+      # On a push to main the merge-base is HEAD itself, so compare with the previous main commit.
+      - name: Contract check against the previous main commit
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: pnpm check:contracts --base "$BEFORE"
+
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Update both values together, from the release's gitleaks_<version>_checksums.txt.
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks (verified by SHA256)
+        run: |
+          cd "$RUNNER_TEMP"
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "$archive" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Scan the new commits for secrets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+          elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            range="${PUSH_BEFORE_SHA}..${PUSH_AFTER_SHA}"
+          else
+            range="${PUSH_AFTER_SHA}"   # first push: scan the whole history
+          fi
+          echo "Scanning commits: ${range}"
+          # --ignore-gitleaks-allow: inline "gitleaks:allow" comments must not hide secrets in CI.
+          gitleaks git --log-opts="${range}" --ignore-gitleaks-allow --redact --no-banner --verbose .
+
+===== .gitignore =====
+# Dependencies and environments
+node_modules/
+.venv/
+
+# Build and tool output
+dist/
+out-tsc/
+cdk.out/
+# platform/accounts: what `pnpm account:deploy` synthesized and deployed
+cdk.deploy/
+coverage/
+*.tsbuildinfo
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Nx
+.nx/cache/
+.nx/workspace-data/
+
+# Local settings and secrets
+.launchway/*.local.*
+.env*
+!.env.example
+
+# Git worktrees of coding agents (Claude Code creates them here)
+.claude/worktrees/
+
+# OS and editors
+.DS_Store
+
+# Pinned tool binaries (node_modules/@launchway/repo-checks/scripts/install-oasdiff.sh)
+.tools/
+
+===== .gitleaks.toml =====
+# gitleaks configuration, used by the pre-commit hook (lefthook.yml) and by the
+# secret-scan job in .github/workflows/pr-checks.yml.
+#
+# It uses gitleaks' default rules unchanged. Allowlist nothing except obviously fake test
+# fixtures, by exact path, with a comment saying why. Never allowlist a real secret: rotate it.
+# Changes to this file need the platform owners' review (.github/CODEOWNERS).
+
+title = "Launchway gitleaks config"
+
+[extend]
+useDefault = true
+
+# Example, for when a fake fixture is needed (keep it commented out until then):
+# [[allowlists]]
+# description = "Fake credentials used only by tests"
+# paths = ['''^tools/checks/test-fixtures/fake-secrets\.txt$''']
+
+===== .mcp.json =====
+{
+  "mcpServers": {
+    "launchway": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["node_modules/@launchway/knowledge/dist/bin/launchway-mcp.js"]
+    }
+  }
+}
+
+===== .node-version =====
+26.15.1
+
+===== .python-version =====
+3.15
+
+===== AGENTS.md =====
+# AGENTS.md
+
+Instructions for any coding agent working in this repository. Read this first, then the
+`AGENTS.md` of the domain or project you are changing, if it has one. Launchway's design,
+which this repository follows, is in [`docs/launchway/design.md`](docs/launchway/design.md);
+this file links to it rather than repeating it.
+
+## What this repository is
+
+This repository was created with **Launchway** (`npx create-launchway`): a monorepo for
+deploying TypeScript and Python projects to AWS. Code is grouped by business **domain**; each
+domain holds several **projects**. A project's app is TypeScript or Python, and its
+infrastructure is always TypeScript CDK. Each project is deployed on its own by an AWS
+CodePipeline in a separate devops account, through the ordered list of environments in
+`platform/config/environments.ts`. Launchway itself (the CDK patterns, the account setup, the
+pipelines, the generators and the checks) is installed from npm as the `@launchway/*`
+packages; `pnpm launchway update` brings in a newer version.
+
+## Layout
+
+```
+domains/<domain>/
+  infra/                  optional CDK for resources the whole domain shares
+  libs/                   code shared inside the domain
+  libs/contracts/         event and API contracts (the only thing other domains may import)
+  projects/<project>/
+    app/                  TypeScript or Python
+    infra/                CDK (TypeScript)
+    migrations/           only if the project owns an SQL schema
+libs/ts/, libs/py/        code shared by every domain
+sites/<site>/             one folder per site: address, login, menu, frontends
+platform/
+  config/environments.ts  the only list of accounts and stages (index.ts: `config`, checked)
+  accounts/               account setup app (main.ts), deployed from a laptop by a person
+  pipelines/              pipelines app (main.ts): one CodePipeline per deploy unit, in devops
+tools/                    this repository's own tools, if any
+docs/decisions/           this repository's decision records
+docs/launchway/           Launchway's design and decisions, copied from Launchway: read, don't edit
+node_modules/@launchway/  Launchway's packages, installed from npm (their sources are in src/)
+```
+
+Launchway's packages never import this repository's code or values: `platform/config`'s
+`config` is passed to them (`launchwayApp({ config, … })`, `accountsApp({ config })`,
+`pipelinesApp({ config, … })`), and their commands find the repository from the current
+folder. See [`docs/launchway/decisions/0005-packages.md`](docs/launchway/decisions/0005-packages.md).
+
+Where shared code goes: one project, a folder in its `app/`; several projects of one domain,
+`domains/<domain>/libs/`; several domains, `libs/`. See design.md section 3.
+
+## Commands
+
+Run everything from the repository root.
+
+| Command | What it does |
+|---|---|
+| `pnpm check` | Lockfile check, format check, then lint, typecheck, tests and synth for everything, then the five repository checks below. Run it before you finish. |
+| `pnpm check:boundaries` | The dependency rules below, on the Nx graph (TypeScript and Python) |
+| `pnpm check:lockfiles` | Where dependencies come from: every package in `pnpm-lock.yaml` from the npm registry with an integrity hash (and no `.npmrc` or `pnpm-workspace.yaml` setting pointing pnpm at another registry), every package in `uv.lock` from PyPI with hashed files or a folder of the repository, `link:` only to workspace packages, and no workspace package named like a published package (`@launchway/*`, a catalog entry, a package in the lockfile) |
+| `pnpm check:contracts [--base <ref>]` | Breaking changes to OpenAPI documents and event schemas, compared with the merge-base with `main` |
+| `pnpm check:templates` | In generated CloudFormation (`cdk.out/`): no IAM users or access keys, no two APIs with the same base path, and every stack built with `launchwayApp()` so `cdk-nag` ran; run after `pnpm synth` |
+| `pnpm knowledge --check` | The committed knowledge catalog (`docs/catalog/`) still matches the code |
+| `pnpm new domain <d>`, `pnpm new project <d> <name> --kind api\|worker --lang ts\|python [--event [<domain>/]<Event>]`, `pnpm new event <d> <Event> [--producer <project>]` | Generators: create a domain, a project (with its pipeline) or an event contract that passes `pnpm check` after `pnpm knowledge`. Use them instead of copying files. `--dry-run` lists the changes; options are in `node_modules/@launchway/nx/dist/*/schema.json`. A project adds CloudWatch alarms (see the cost line it prints) |
+| `pnpm launchway update` | Brings in a newer Launchway: raises the `@launchway/*` versions and applies their changes to this repository's own files. Review the result in a pull request |
+| `pnpm lint` | Biome (TypeScript, JSON) and Ruff (Python) |
+| `pnpm typecheck` | `tsc` and Pyright |
+| `pnpm test [project]` | Vitest and pytest; `pnpm lint` and `pnpm typecheck` also take a project name |
+| `pnpm format` | Rewrites files with Biome and Ruff formatting |
+| `pnpm account:bootstrap <account>`, `pnpm account:deploy <account>` | For a person only, from a laptop: agents never run them (hard rule 1). See `docs/launchway/accounts.md` |
+| `pnpm release:status [<sha>] [--json] [--profile <name>]` | How far a commit has got in every pipeline, ending with the environment every pipeline started for it has reached, so you know where a feature flag can be turned on. Read-only, devops account only: agents may run it |
+| `pnpm release:approve [<sha>] [--env <name>] [--reject <reason>]` | For a person only: shows the prepared CloudFormation changes of every pipeline waiting for approval at that commit, asks, then approves or rejects them. Agents never run it to approve or reject: a person does, in their own terminal |
+| `pnpm release:compute [--days <n>] [--json] [--profile <name>]` | Each pipeline step's compute, run count, duration and estimated cost, with suggestions to change a project's compute when the numbers justify it. Read-only, devops account only: agents may run it |
+| `pnpm release:affected --base <sha> [--head <sha>] [--json]` | The deploy units whose pipelines a change starts (what `.github/workflows/deploy.yml` uses). No AWS calls |
+| `pnpm synth [project]` | Generates CloudFormation into the infra project's `cdk.out/` (both environments; `LAUNCHWAY_ENVIRONMENT=<env>` for one) and runs `cdk-nag`: errors fail it. No AWS calls. Infra projects are named `<project>-infra` |
+| `pnpm knowledge` | Runs `pnpm synth`, then regenerates `docs/catalog/catalog.json` and its README from the code. Run it after changing routes, events, infra or `CODEOWNERS`, and commit the result |
+
+A task is done when `pnpm check` passes. If a check fails, read its message: the repository's
+checks explain how to fix what they report.
+
+## Dependency rules
+
+- A project may use its own domain's libraries, the global ones in `libs/` and Launchway's
+  libraries (`@launchway/*`).
+- A domain library may use global libraries and Launchway's libraries.
+- Launchway's tools (`@launchway/nx`, `knowledge`, `repo-checks`, `release`,
+  `create-launchway`) are run as bins, never depended on, and only platform projects may use
+  `@launchway/accounts` and `@launchway/pipelines`. Its other libraries are open to all.
+- **Projects never import other projects. Domains never import other domains.** The one
+  exception is another domain's `domains/<d>/libs/contracts`.
+- Data belongs to a project, or to its domain. Other domains reach it only through APIs or
+  events, never through each other's tables, databases or resources.
+
+`pnpm check:boundaries` enforces these rules for TypeScript and Python (design.md section 3). It
+reads two Nx tags on every project, which must match its folder:
+
+| Folder | Tags |
+|---|---|
+| `libs/ts/*`, `libs/py/*` | `scope:global`, `type:lib` |
+| `domains/<d>/libs/contracts` | `domain:<d>`, `type:contracts` |
+| `domains/<d>/libs/*` | `domain:<d>`, `type:lib` |
+| `domains/<d>/projects/*`, `domains/<d>/infra` | `domain:<d>`, `type:project` |
+| `platform/*` | `scope:platform`, and `type:lib` (importable by anyone) or `type:project` |
+| `sites/*` | `scope:platform`, `type:project` |
+| `tools/*` | `scope:platform`, `type:tool` |
+
+The OpenAPI check uses oasdiff, a pinned binary in `.tools/bin/`. Creating the repository
+installed it, and CI installs it; in a new clone, run
+`bash node_modules/@launchway/repo-checks/scripts/install-oasdiff.sh` once.
+
+## Hard rules
+
+These are not suggestions. If a task seems to need breaking one, stop and ask the person.
+
+1. **Never deploy.** Only pipelines deploy. Do not run `cdk deploy`, `cdk destroy`,
+   `pnpm account:deploy` or `pnpm account:bootstrap`. Account setup is deployed from a laptop
+   by a person. You may propose the change in a pull request.
+2. **Nothing with extra AWS cost without explicit human approval.** This covers anything with a
+   fixed monthly cost (NAT, Aurora, WAF, CloudTrail trails, GuardDuty, Security Hub, Inspector,
+   hosted zones, customer-managed KMS keys, extra alarms, longer event retention…). Say what it
+   costs and wait for a clear yes. Cost switches live in `platform/config/environments.ts`, and
+   `CODEOWNERS` requires the platform owners to approve them. See design.md section 5,
+   "What costs money".
+3. **Never create IAM users or access keys.** People sign in through IAM Identity Center;
+   GitHub uses OIDC; workloads use roles. A CI check rejects templates that create them.
+4. **Never read or write secrets or credentials**: `.env` files, `~/.aws/credentials`, SSO
+   caches, private keys, tokens. Do not print secret values or put them in code, tests, logs,
+   commit messages or pull requests.
+5. **Secrets live only in AWS Secrets Manager.** Code reads them at runtime with the role it
+   was granted. Never hardcode them or pass them through environment files.
+6. **Do not bypass checks.** No `--no-verify`, no disabled lint rules, no skipped tests, and no
+   `cdk-nag` suppression except through `suppress(construct, ruleId, reason)` from
+   `@launchway/cdk-patterns`, with a real reason.
+
+## How we build here
+
+- **The repository's decisions win over general advice**, including advice from the AWS plugin
+  (`aws-core`). For example, sites are S3 + CloudFront, not Amplify; HTTP entry points are API
+  Gateway REST APIs; events go through the shared `platform` bus. If you disagree with a
+  decision, follow it and raise the disagreement in the pull request.
+- **Use the patterns in `@launchway/cdk-patterns` and keep their secure defaults** (design.md
+  section 7; their sources are in `node_modules/@launchway/cdk-patterns/src/`): APIs require authentication unless marked public with a written reason; request
+  bodies are validated; CORS allows only the account's own sites; data is encrypted;
+  permissions come only from `grant…` methods; prod resources get deletion protection and
+  backups; personal data stays out of logs.
+- **Consider the Well-Architected pillars when designing** a change: operational excellence,
+  security, reliability, performance efficiency, cost optimization, sustainability. Say which
+  one a trade-off favours (design.md section 9, "Well-Architected by default").
+- **Database migrations are forward-only and compatible with the code already running**,
+  including other projects that use the schema. Split a breaking change: add the new structure,
+  ship code that uses it, remove the old structure in a later migration (design.md section 5,
+  "SQL databases").
+- **Feature flags** live in `domains/<domain>/infra/flags.json`, one AppConfig application per
+  domain. Turn a flag on or off with a pull request that changes that file, never in the console.
+  Code must work with a flag off and with AppConfig unreachable (design.md section 6, "Feature
+  flags").
+- **Changes that span projects are safe in any order.** Providers add without breaking;
+  consumers adopt later; removals come last; a feature flag turns the feature on. When order
+  matters, use separate pull requests (design.md section 6, "Changes that span several
+  projects").
+- **Events** use `source` = `<domain>.<project>` and `detail-type` = the event name, for example
+  `orders.orders-api` / `OrderCreated`. Their JSON Schema lives in the domain's
+  `libs/contracts`. Breaking changes to event schemas and OpenAPI files fail CI.
+- **Every resource is tagged** with its domain and project.
+- **Decisions are recorded in `docs/decisions/`.** Read the ones that touch your change, and
+  add a record when your change makes a decision of that kind
+  (see [its README](docs/decisions/README.md)). Launchway's own decisions, which this repository
+  follows, are in `docs/launchway/decisions/`.
+
+## Pipeline compute
+
+Each pipeline step runs on the compute in `platform/config` (`pipelines.compute`), unless the
+project's `infra/package.json` sets `launchway.compute.build` or `.deploy`. When a step fails
+and its log shows the process was killed, ran out of memory or disk, or lacked a tool, follow
+the hint the step prints: switch that one project to the next size or to `arm-small` in its
+`package.json`. That is a normal change with no fixed cost; say in the pull request why.
+`pnpm release:compute` (read-only) shows each step's compute, duration and estimated cost, and
+suggests changes. See `docs/launchway/pipelines.md`, "Compute".
+
+## Pull requests
+
+- Keep each pull request to one purpose. Run `pnpm check` before opening it.
+- A pre-commit hook (`lefthook.yml`) runs gitleaks, Biome and Ruff on staged files. If gitleaks
+  flags something, remove the secret; if it was ever real, it must be rotated.
+- Changes to `platform/`, `.github/`, agent instructions, IAM, WAF or
+  network code need the platform owners' review (`.github/CODEOWNERS`).
+
+## Finding your way
+
+The **knowledge catalog** (`docs/catalog/catalog.json`, generated by `pnpm knowledge`) lists every
+domain, project, HTTP route, event (with producers and consumers), table, queue, Lambda function,
+suppressed check and owner, derived only from the code. The **`launchway` MCP server**
+(`.mcp.json`) answers from it: `list_domains`, `describe_project`, `find_event`, `who_owns`,
+`search`. Ask it before reading code to find what you need. Before a project's first prod release
+or an architecture change, run the **`/well-architected <project>`** skill
+(`.claude/skills/well-architected/`).
+
+## Where to find more
+
+| Topic | [`docs/launchway/design.md`](docs/launchway/design.md) |
+|---|---|
+| Decisions in one table | section 2 |
+| Layout, shared code, dependency rules | section 3 |
+| Tooling (pnpm, uv, Nx, Biome, Ruff) | section 4 |
+| Environments, network, entry points, sites, events, SQL | section 5 |
+| Security controls; what costs money | section 5 |
+| Pipelines, security checks, cross-project changes | section 6 |
+| Shared patterns and their secure defaults | section 7 |
+| The `orders` example (`npx create-launchway --example`) | section 8 |
+| Working with agents, AWS plugin, Well-Architected | section 9 |
+| The CLI: `npx create-launchway` (what it asks), `pnpm launchway update` | section 10 |
+
+===== biome.json =====
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "root": true,
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "ignoreUnknown": true
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double"
+    }
+  },
+  "markdown": {
+    "formatter": {
+      "enabled": false
+    }
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  }
+}
+
+===== CLAUDE.md =====
+@AGENTS.md
+
+## Notes for Claude Code
+
+- The AWS plugin `aws-core@claude-plugins-official` is enabled in `.claude/settings.json`. Use
+  its skills (for example `aws-cdk`, `aws-serverless`, `aws-iam`, `aws-well-architected-review`)
+  for details on how an AWS service works. Where its advice differs from this repository's
+  decisions, the repository wins (see "How we build here" above).
+- If the plugin's documentation tools fail or are unavailable, read the AWS documentation
+  website (docs.aws.amazon.com) directly.
+- The plugin's MCP server can call AWS with local credentials. Use only read-only calls, only
+  when the task needs them, and never against prod. Never use it to create, change or delete
+  resources: deploying stays with the pipelines.
+- `.claude/settings.json` denies reading secret files and running deploy commands. Do not try
+  to work around these rules; if a task seems to need it, stop and ask.
+
+===== docs/decisions/0001-record-architecture-decisions.md =====
+# 0001. Record architecture decisions
+
+- Status: Accepted
+- Date: 2026-01-01
+
+## Context
+
+This repository is built by people and by coding agents. Agents start every task with no
+memory of earlier work, and people join later without the history of the discussions. Both
+need to know why the repository is built the way it is, so that they follow its decisions
+instead of re-arguing them, or override them only on purpose.
+
+`docs/launchway/design.md` describes Launchway's design but grows long, and decisions made after it, or
+reversals of it, have no obvious place. Pull request descriptions hold some reasons, but they
+are hard to find and are not reviewed as a set.
+
+Options considered: keep everything in `design.md`; rely on pull request history; or keep short
+decision records in the repository.
+
+## Decision
+
+Keep decision records in `docs/decisions/`, one Markdown file per decision, numbered in order
+and following the template in [`README.md`](README.md). A record is added in the same pull
+request as the change it explains. Each record names the Well-Architected pillar its trade-off
+favours. Accepted records are not rewritten: a new record supersedes an old one.
+
+`AGENTS.md` tells agents to read the relevant records and to add one when a change makes a
+decision of this kind.
+
+## Consequences
+
+- Reasons live next to the code, are versioned with it and are reviewed in pull requests.
+- Agents and new people can find why something is done a certain way without asking.
+- The knowledge model (design.md section 9) can link records to the parts of the repository
+  they affect.
+- Writing a record takes a few minutes per significant change. Small, local choices don't need
+  one.
+
+## Well-Architected pillar favoured
+
+Operational excellence: decisions are documented, reviewed and easy to find.
+
+===== docs/decisions/README.md =====
+# Decision records
+
+A decision record explains one decision about how this repository is built: what was decided,
+why, and what follows from it. Records let people and agents learn why things are the way they
+are, without digging through old pull requests. Launchway's design is in
+[`../launchway/design.md`](../launchway/design.md); a record captures a single decision in more depth, or one made
+after the design.
+
+## When to write one
+
+Write a record when a change:
+
+- picks one option over others that were reasonable (a service, a library, a pattern);
+- sets a rule that other changes must follow;
+- accepts a trade-off between Well-Architected pillars, such as cost over availability;
+- reverses or replaces an earlier decision.
+
+Small, local choices that the code explains on its own don't need one.
+
+## How
+
+- One file per decision, named `NNNN-short-title.md`: a four-digit number, one higher than the
+  last, and a title in lowercase words joined by hyphens. Example: `0002-nat-off-by-default.md`.
+- Add it in the same pull request as the change it explains.
+- Records are not edited once accepted, except to fix typos or update the status. To change a
+  decision, write a new record and mark the old one `Superseded by NNNN`.
+- Status is one of: `Proposed`, `Accepted`, `Superseded by NNNN`, `Deprecated`.
+
+## Template
+
+```markdown
+# NNNN. Title
+
+- Status: Proposed
+- Date: YYYY-MM-DD
+
+## Context
+
+What problem or question this answers, and the facts and constraints that matter.
+Name the options that were considered.
+
+## Decision
+
+What we will do, stated plainly.
+
+## Consequences
+
+What becomes easier, what becomes harder, what it costs, and what must be done next.
+
+## Well-Architected pillar favoured
+
+The pillar this decision favours, and the one it trades away, if any. For example:
+"Cost optimization, over reliability: NAT is off, so private subnets have no internet access."
+```
+
+## Records
+
+| Number | Title | Status |
+|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+
+Launchway's own decisions, which this repository follows, are in
+[`../launchway/decisions/`](../launchway/decisions/README.md).
+
+===== docs/launchway/accounts.md =====
+> From Launchway (`@launchway/accounts`). In this repository `platform/accounts/` holds the app that
+> passes `platform/config` to it; paths under `node_modules/@launchway/` are Launchway's code,
+> whose tests run in Launchway's own repository.
+# @platform/accounts
+
+The account setup (design.md section 5): one CDK app that creates what every project needs in
+each AWS account. A **person** deploys it from a laptop with `pnpm account:deploy <account>`;
+agents and pipelines never deploy it. Settings come from `platform/config/environments.ts`.
+
+This folder holds only this repository's part: `main.ts` passes `config` from `@platform/config`
+to `accountsApp()`, and `accounts.test.ts` pins what this repository's accounts get. The stacks
+and the `account:*` commands are Launchway's, in `@launchway/accounts` (`node_modules/@launchway/accounts`), and
+are tested there with a test config.
+
+## Accounts and stacks
+
+Each part is its own stack, so they change independently. In CloudFormation every stack is
+named `platform-<part>` (each account has its own namespace); in the CDK app and in `cdk.out/`
+it is `platform-<part>-<account>`, such as `platform-baseline-staging`. Every stack has
+termination protection, and every resource is tagged `domain=platform`, `project=accounts`,
+`environment=<account>`.
+
+| CDK stack ID | CloudFormation name | devops | each environment (staging, prod) |
+|---|---|---|---|
+| `platform-baseline-<account>` | `platform-baseline` | yes | yes |
+| `platform-alerts-<account>` | `platform-alerts` | yes | yes |
+| `platform-devops-devops` | `platform-devops` | yes | no |
+| `platform-network-<env>` | `platform-network` | no | yes |
+| `platform-events-<env>` | `platform-events` | no | yes |
+| `platform-api-<env>` | `platform-api` | no | yes |
+| `platform-frontends-<env>` | `platform-frontends` | no | yes |
+| `platform-change-sets-<env>` | `platform-change-sets` | no | yes |
+| `platform-waf-<account>` | `platform-waf` | only when `security.waf` is not `off` (never in devops) | same |
+| `platform-cloudtrail-<account>` | `platform-cloudtrail` | only when `security.cloudTrail` | same |
+| `platform-guardduty-<account>` | `platform-guardduty` | only when `security.guardDuty` | same |
+| `platform-securityhub-<account>` | `platform-securityhub` | only when `security.securityHub` | same |
+| `platform-inspector-<account>` | `platform-inspector` | only when `security.inspector` | same |
+
+`security.orgPolicies` is not built here: those policies live in the Organizations management
+account. Synthesis fails with an explanation if it is switched on.
+
+Stacks never reference each other (no cross-stack exports), so they can be deployed in any
+order. Deploy `platform-alerts` before any project whose patterns create alarms, and before
+turning on GuardDuty, Security Hub or Inspector (their rules read `/platform/alerts/topic-arn`).
+
+## Security findings reach the alerts topic
+
+The `guardDuty`, `securityHub` and `inspector` stacks each add an EventBridge rule on the
+account's default bus that sends findings to the alerts topic, so they reach `alertEmail`.
+Only HIGH and CRITICAL findings match; lower ones stay in each service's console. The rule is
+in the module's own stack, so switching the module still changes only that stack. The alerts
+topic lets EventBridge rules of its own account publish (`aws:SourceAccount`).
+
+| Module | Event | Matches |
+|---|---|---|
+| `guardDuty` | `aws.guardduty` / `GuardDuty Finding` | `severity` 7.0 or more (HIGH 7.0 to 8.9, CRITICAL 9.0 to 10.0) |
+| `securityHub` | `aws.securityhub` / `Security Hub Findings - Imported` | Security Hub's own control findings with `Severity.Label` HIGH or CRITICAL, `Compliance.Status` FAILED, `RecordState` ACTIVE and `Workflow.Status` NEW. Findings it imports from GuardDuty and Inspector are left to their own rules. A failing control is re-sent at each check: set its workflow status to NOTIFIED or SUPPRESSED in the console to stop the repeats. |
+| `inspector` | `aws.inspector2` / `Inspector2 Finding` | `severity` HIGH or CRITICAL and `status` ACTIVE |
+
+The email carries the whole event as JSON.
+
+## WAF and the API domain: two pull requests
+
+`security.waf` and `dnsDomain` create the web ACL and the API domain here, and publish
+`/platform/waf/api-acl-arn` and `/platform/api/domain-name`. Projects use them only when the
+environment's `projectApis` switches say so:
+
+```ts
+projectApis: { attachWaf: false, mapToDomain: false },
+```
+
+Every project's pipeline starts when `environments.ts` changes, but this setup is deployed by a
+person. If projects read those parameters before the account stack is deployed, their
+pipelines fail. So turning either on takes two pull requests:
+
+1. **Account:** turn on `security.waf` (or set `dnsDomain` and `hostedZoneId`). It needs the
+   platform owners' approval (cost). Merge, then run `pnpm account:deploy <environment>`.
+   Project templates don't change.
+2. **Projects:** after the deploy, turn on `projectApis.attachWaf` (or
+   `projectApis.mapToDomain`) for that environment. Merge: each project's pipeline attaches its
+   API to the web ACL, or maps it on `api.<dnsDomain>`.
+
+Validation rejects `attachWaf` without `security.waf`, and `mapToDomain` without `dnsDomain`,
+and says the same. Turning off goes the other way: first set the project switch to `false` and
+let the project pipelines finish (APIs detach), then turn off the account setting and run
+`pnpm account:deploy`; otherwise CloudFormation can't delete a web ACL or domain still in use.
+
+`findPlaceholders()` from `@platform/config` lists the placeholder values an
+account's settings still hold (`example.com` and `example.org` emails, the `example-org`
+GitHub owner, the account IDs `111111111111`, `222222222222` and `333333333333`). Validation and
+synthesis accept them, since CI and tests use them.
+
+## Synthesizing and deploying
+
+The app synthesizes every account by default. One account is selected with the CDK context
+`account` or the environment variable `LAUNCHWAY_ACCOUNT` (the context wins):
+
+```sh
+# Every account, into platform/accounts/cdk.out/ (what `pnpm synth` and `pnpm check` run)
+pnpm synth platform-accounts
+
+# One account, from platform/accounts/
+node main.ts                                   # every account
+LAUNCHWAY_ACCOUNT=staging node main.ts         # only staging's stacks
+npx cdk synth --app "node main.ts" -c account=staging
+
+# Deploying is for a person only, always through the checked command (see below):
+pnpm account:deploy staging
+```
+
+Valid account names: `devops`, then the environment names in deployment order (`staging`,
+`prod`). An unknown name fails with the valid list. Synthesis makes no AWS calls: the
+Availability Zones come from the config, not from a lookup.
+
+## SSM parameters published
+
+All are `String` parameters; lists are comma-separated. Projects read them during deployment.
+
+| Parameter | Stack | Value |
+|---|---|---|
+| `/platform/network/vpc-id` | network | VPC ID |
+| `/platform/network/private-subnet-ids` | network | 3 private subnet IDs, in zone order |
+| `/platform/network/availability-zones` | network | the 3 zones, such as `us-east-1a,us-east-1b,us-east-1c` |
+| `/platform/events/bus-arn` | events | ARN of the `platform` bus |
+| `/platform/alerts/topic-arn` | alerts | ARN of the alerts SNS topic |
+| `/platform/api/domain-name` | api, only with `dnsDomain` | `api.<dnsDomain>`; projects read it once `projectApis.mapToDomain` is on |
+| `/platform/frontends/bucket-name` | frontends | frontend files bucket name |
+| `/platform/frontends/bucket-arn` | frontends | frontend files bucket ARN |
+| `/platform/waf/api-acl-arn` | waf | ARN of the REGIONAL web ACL for APIs; projects read it once `projectApis.attachWaf` is on |
+| `/platform/devops/github-connection-arn` | devops | ARN of the CodeConnections connection |
+| `/platform/devops/github-actions-role-arn` | devops | ARN of the role GitHub Actions assumes |
+
+The devops stack's GitHub Actions role (`platform-github-actions`), which only workflow runs on
+the repository's `main` branch can assume, may only start and follow the pipelines of the devops
+account and region: `codepipeline:StartPipelineExecution`, `GetPipelineExecution`,
+`GetPipelineState`, `ListPipelineExecutions` and `ListActionExecutions`. The last two let the
+deploy workflow see which stages of a run succeeded: that the pipelines app deployed although
+updating its own pipeline ended the run, which runs the update ended (to start them again), and
+when a domain's infra has reached the first environment. It has no access to staging or prod.
+
+## The change-set role (approvals)
+
+`platform-change-sets` in each environment holds one IAM role, also named
+`platform-change-sets`. A pipeline's `Prepare` step (platform/pipelines/README.md, "Approvals")
+assumes it before an approval to create the change sets a person then approves, so code from a
+build output never holds a role that can change the environment before the approval. The
+`Deploy` step after the approval keeps using the CDK deploy role. IAM roles cost nothing.
+
+**Who may assume it:** principals of the devops account whose ARN matches
+`arn:aws:iam::<devops>:role/pipeline-prepare/<env>/*` (`aws:PrincipalArn`): the Prepare CodeBuild
+roles of that environment, which platform/pipelines creates under that IAM path. Nothing else of
+devops, and not another environment's Prepare.
+
+**What it may do** (policy in `node_modules/@launchway/accounts/src/change-sets.ts`):
+
+| Allowed | On |
+|---|---|
+| `cloudformation:CreateChangeSet` | the account's stacks (`stack/*` in its region), only change sets created with the CDK execution role (`cloudformation:RoleArn` = `cdk-hnb659fds-cfn-exec-role-<account>-<region>`) |
+| `cloudformation:DescribeChangeSet` | the same stacks. Not limited by change set name: CloudFormation doesn't supply `cloudformation:ChangeSetName` for this check (the first real Prepare was denied), and Deploy executes only the IDs Prepare summarized |
+| `cloudformation:DescribeStacks`, `DescribeStackEvents`, `GetTemplate`, `GetTemplateSummary`, `ListChangeSets` | the same stacks |
+| `iam:PassRole` | only the CDK execution role, only to `cloudformation.amazonaws.com` |
+| `ssm:GetParameter`, `GetParameters` | only `/cdk-bootstrap/hnb659fds/version` (the CDK CLI checks the bootstrap version) |
+| `s3:GetObject` | objects of the CDK assets bucket `cdk-hnb659fds-assets-<account>-<region>` (CloudFormation reads the template from there) |
+
+**Everything else is denied explicitly**, whatever is ever attached: one Deny with `NotAction`
+set to exactly the actions above (`ALLOWED_ACTIONS` in `node_modules/@launchway/accounts/src/change-sets.ts`) and `kms:Decrypt`.
+A second Deny forbids `kms:Decrypt` other than through S3 (`kms:ViaService`
+`s3.<region>.amazonaws.com`); the role's policy doesn't grant it at all: the assets bucket is encrypted with the account's `aws/s3` key,
+whose key policy lets the account's principals use it through S3, so CloudFormation can read a
+template with the caller's credentials. So the role can never execute or **delete** a change set
+(no unit's Prepare can remove another unit's pending change set and put its own under that
+name), create, update or delete a stack, change termination protection or a stack policy,
+continue or cancel an update, roll back, or assume another role (the account's CDK roles trust
+the account itself).
+
+**Every environment account needs it once.** Deploy the account setup to each environment with
+`pnpm account:deploy <env>` (a person, from a laptop, on `main`), then set
+`accountSetupVersion: 1` for that environment in `platform/config/environments.ts` and merge.
+Until then the pipelines stop before that environment if it needs approval (prod, or one with
+`approvalBefore`); an environment without approval doesn't need the role. For prod, in order:
+
+1. Fill in prod's real account ID and addresses (one pull request, with the platform owners'
+   review). Pipelines still stop before prod, now because its account setup isn't deployed.
+2. `pnpm account:bootstrap prod`, then `pnpm account:deploy prod`.
+3. Set `accountSetupVersion: 1` for prod and merge. The `platform-pipelines` pipeline then adds
+   the `prod` stage, with its approval, to every pipeline.
+
+## What a person does by hand after deploying
+
+- **devops:** approve the GitHub connection in the console (Developer Tools > Settings >
+  Connections > `platform-github` > Update pending connection). AWS creates it as `PENDING`.
+  Do it before confirming the pipelines deploy (below): CodePipeline starts every new pipeline
+  once, and without the connection those runs fail at Source.
+- **Every account:** confirm the SNS subscription email sent to `alertEmail`, otherwise alarms
+  and security findings reach nobody. Budget emails need no confirmation.
+- **Every environment, once:** after the first deploy that includes `platform-change-sets`, set
+  the environment's `accountSetupVersion` to 1 in `platform/config/environments.ts` (see "The
+  change-set role" above).
+- **After turning on `security.waf` or setting `dnsDomain`:** open the second pull request that
+  turns on `projectApis.attachWaf` or `projectApis.mapToDomain` (see above).
+- **With `dnsDomain`:** the hosted zone `hostedZoneId` must already exist in the same account
+  and be delegated, or the certificate never validates and the deploy waits.
+
+## Tests
+
+`pnpm test @launchway/accounts` (with a test config) covers the address plan (every subnet CIDR and zone, pinned), NAT
+mode switches (only NAT resources and routes change), module isolation (switching any
+security module on or off changes only its own stack; every other template stays
+byte-identical), the change-set role (its exact policy, its trust, its explicit Deny, and only
+the two accepted cdk-nag findings), the findings rules, the exact list of GuardDuty plans turned off, and a log
+group with one month of retention for every Lambda function, CDK's own included.
+
+## Commands for a person: `account:bootstrap` and `account:deploy`
+
+Run from the repository root, on a clean `main` equal to `origin/main`. Agents and CI never run
+them (AGENTS.md, hard rule 1). The code is in `node_modules/@launchway/accounts/scripts/`; `account.ts` is the entry point.
+
+| Command | What it does |
+|---|---|
+| `pnpm account:bootstrap <account>` | Checks, then `cdk bootstrap aws://<account id>/<region>` with termination protection. An environment also trusts devops (`--trust` and `--trust-for-lookup`) with `AdministratorAccess` as the CloudFormation execution policy; devops trusts no one. Shows the command and asks first. |
+| `pnpm account:deploy <account>` | Checks, lists the account's deployed `platform-*` stacks (read-only), synthesizes only that account (`--context account=<name>` into `cdk.deploy/<name>/`), runs `cdk diff`, lists the stacks, the account's fixed-cost switches (NAT mode, security modules) and any deployed stack no longer in the config, asks, then runs `cdk deploy --require-approval broadening` on those stacks from the same synthesized output, and records the deployment locally. |
+
+`<account>` is `devops` or an environment name from `platform/config/environments.ts`.
+
+**`pnpm account:deploy devops` also deploys the pipelines app** (`platform/pipelines`), after the
+devops account stacks, because the pipelines read what those publish (the GitHub connection,
+the alerts topic). It is a second step with the same safety: it lists the deployed pipelines
+stacks (read-only), synthesizes `platform/pipelines` by path (`node main.ts`, into
+`platform/pipelines/cdk.deploy/devops/`; the account scripts never import it), stops if any of
+its stacks is not for devops, runs `cdk diff`, shows the stacks, the cost and a warning for
+pipeline stacks whose unit is gone, asks, then runs `cdk deploy --require-approval broadening`
+from the same output and records it. Declining or a failed account deploy deploys no pipelines.
+This is needed once: afterwards the `platform-pipelines` pipeline updates the pipelines.
+
+| Flag | Effect |
+|---|---|
+| `--yes` | Skips the command's own question. Never skips the approval `cdk deploy` asks for changes that widen IAM or security-group access. Has no effect with `--allow-dirty`. |
+| `--allow-dirty` | Goes ahead, with a loud warning, when the tree is dirty, not on `main`, or not equal to `origin/main`. For emergencies only. Always asks, even with `--yes`, and the person must type the account name (not just `y`) to go ahead. |
+| `--profile <name>` | Uses this AWS profile instead of finding one. Its identity is still checked. |
+
+Checks, in this order, before anything changes:
+
+1. The account name is `devops` or an environment; otherwise the valid names are listed.
+2. The account's entry in `platform/config/environments.ts` has no example values left
+   (`example.com` emails, the `example-org` GitHub owner, the 111…/222…/333… account IDs);
+   otherwise the command lists them and stops. Bootstrapping an environment also checks the
+   devops entry, because the environment trusts the devops account ID.
+3. For `bootstrap` of an environment, the devops account is in the config.
+4. An AWS profile is found for the account ID (below).
+5. `aws sts get-caller-identity` with that profile returns the target account ID. An expired
+   sign-in suggests `aws sso login --profile <name>`.
+6. Git: no uncommitted or untracked changes, on `main`, and after `git fetch origin main`
+   neither ahead of nor behind `origin/main`.
+
+`account:deploy` also stops if any synthesized stack's environment is not
+`aws://<account id>/<region>` of the target.
+
+The AWS CLI calls `account:deploy` makes, in order (the `cdk` ones run from `platform/accounts/`):
+
+```sh
+aws sts get-caller-identity --profile <p> --output json
+aws cloudformation describe-stacks --profile <p> --region <region> --output json   # read-only
+pnpm exec cdk synth --app "node main.ts" --context account=<name> --output cdk.deploy/<name> --profile <p> --quiet
+pnpm exec cdk diff --app cdk.deploy/<name> --profile <p> <stacks>
+pnpm exec cdk deploy --app cdk.deploy/<name> --profile <p> --require-approval broadening <stacks>
+# devops only, then, from platform/pipelines/:
+aws cloudformation describe-stacks --profile <p> --region <region> --output json   # read-only
+pnpm exec cdk synth --app "node main.ts" --output cdk.deploy/devops --profile <p> --quiet
+pnpm exec cdk diff --app cdk.deploy/devops --profile <p> <pipeline stacks>
+pnpm exec cdk deploy --app cdk.deploy/devops --profile <p> --require-approval broadening <pipeline stacks>
+```
+
+**Deployment record.** After a successful `cdk deploy`, the command appends one tab-separated
+line to `.launchway/deployments.local.log` (ignored by git): the time (UTC), the account name,
+ID and region, the commit, whether the tree had uncommitted changes (`dirty`), whether it was a
+clean `main` equal to `origin/main` (`reviewed`), and the CloudFormation stack names. It is a
+local note for the person who deployed; nothing in the templates or tags changes.
+
+**Finding the AWS profile.** Only the AWS config file is read (`~/.aws/config`, or
+`AWS_CONFIG_FILE`), never credentials or caches. A profile's account comes from `role_arn`
+(role profiles, including those with `source_profile`) or `sso_account_id` (IAM Identity
+Center). If no profile names the account, the profiles without an account in the file are
+checked with `aws sts get-caller-identity`. When several match, the command asks once and
+remembers the answer in `.launchway/profiles.local.json` (ignored by git; delete an entry to be
+asked again). Profile names are never written to tracked files. Child programs run without
+`AWS_PROFILE` and static key variables, so they use exactly the profile that was checked.
+
+`pnpm test platform-accounts` checks this repository's own accounts: their stacks, the GitHub
+role's subject and the address plan.
+
+The CDK CLI is the `aws-cdk` package from the catalog (`pnpm exec cdk`). `pnpm test
+@launchway/accounts` runs the flows in `node_modules/@launchway/accounts/scripts/*.test.ts` with a fake command runner and fixture
+config files in `node_modules/@launchway/platform-shared/fixtures/`: no AWS call, no real `~/.aws` file. The profile lookup
+itself lives in `@launchway/platform-shared` (`node_modules/@launchway/platform-shared/src/aws-profiles.ts`), so other
+platform tools can use it; `pnpm test @launchway/platform-shared` runs its tests.
+
+## Turning a module off
+
+Switching a security module off in `platform/config/environments.ts` and running
+`pnpm account:deploy <account>` removes its stack from the synthesis, but **does not delete the
+deployed stack**: it keeps running, and costing, until a person removes it. The deploy lists every
+deployed `platform-*` stack that is no longer in the config, with this warning and the commands
+below, before it asks. It never deletes anything itself, because deleting is irreversible.
+
+To remove a stack the config no longer has (`<name>` is its CloudFormation name, such as
+`platform-guardduty`):
+
+1. **WAF only, first:** turn off the projects' WAF switch for that environment and let the
+   projects' pipelines redeploy them, so no API is attached to the web ACL any more. AWS
+   refuses to delete a web ACL that is still attached to an API.
+2. Turn off termination protection, which every account stack has:
+
+   ```sh
+   aws cloudformation update-termination-protection --no-enable-termination-protection \
+     --stack-name <name> --profile <p> --region <region>
+   ```
+
+3. Delete the stack:
+
+   ```sh
+   aws cloudformation delete-stack --stack-name <name> --profile <p> --region <region>
+   ```
+
+4. Resources the stack retains stay after the delete, and keep their (small) cost: the
+   CloudTrail and AWS Config buckets and the log groups. Delete them by hand if they are no
+   longer wanted; keeping the logs for a while is usually wise.
+
+Like the deploy, this is done by a person from a laptop, never by an agent or a pipeline
+(AGENTS.md, hard rule 1).
+
+===== docs/launchway/pipelines.md =====
+> From Launchway (`@launchway/pipelines`). In this repository `platform/pipelines/` holds the app that
+> passes `platform/config` to it; paths under `node_modules/@launchway/` are Launchway's code,
+> whose tests run in Launchway's own repository.
+# @platform/pipelines
+
+The pipelines (design.md section 6): one AWS CodePipeline (V2) per deploy unit, all in the
+devops account. A GitHub Action decides which units a merge affects and starts only their
+pipelines, each pinned to the merged commit. Settings come from `platform/config/environments.ts`.
+
+This folder holds only this repository's part: `main.ts` passes `config` from `@platform/config`
+to `pipelinesApp()`, `units.test.ts` pins this repository's deploy units, and
+`scripts/install-toolchain.sh`, whose checksums follow this repository's `.node-version` and
+`packageManager`. The stacks, the buildspecs and the scripts the steps run are Launchway's, in
+`@launchway/pipelines` (`node_modules/@launchway/pipelines`).
+
+A **person** deploys this app once, with `pnpm account:deploy devops` (after the devops account
+stacks). From then on its own pipeline, `platform-pipelines`, updates it: agents never deploy it
+(AGENTS.md, hard rule 1).
+
+## Deploy units and stacks
+
+`findDeployUnits()` (`@launchway/platform-shared`) finds the units by folder, so a new project,
+domain `infra/` or site gets a pipeline by existing:
+
+| Folder | Kind |
+|---|---|
+| `domains/<domain>/projects/<project>/infra` | project |
+| `domains/<domain>/infra` | domain-infra |
+| `sites/<site>` | site |
+| `platform/pipelines` | pipelines (this app) |
+
+A unit's **name** is the Nx project name of its CDK app (such as `orders-api-infra`). It is the
+pipeline's name, and what `pnpm synth <name>` synthesizes.
+
+| Stack (CDK and CloudFormation name) | What it holds |
+|---|---|
+| `pipeline-<unit>` | The unit's pipeline, its own artifact bucket, its CodeBuild projects and log groups, and its failure alert |
+
+Every stack is in the devops account, has termination protection, and is tagged
+`domain=platform`, `project=pipelines`, `environment=devops`. The pipeline stacks read two SSM
+parameters when they are deployed (CloudFormation parameters, no lookups at synth, no
+cross-stack exports): `/platform/devops/github-connection-arn` and `/platform/alerts/topic-arn`
+(from the devops account setup). They don't depend on each other, except that
+`pipeline-platform-pipelines` deploys last.
+
+### Artifact buckets
+
+Each pipeline has its **own** artifact bucket, in its own stack, and only that pipeline's roles
+can use it. A unit's Build runs repository code and its dev dependencies; with one bucket for all
+pipelines, it could replace another pipeline's build output while that run waits at a prod
+approval. Each bucket is private (Block Public Access, bucket-owner-enforced ownership), refuses
+requests without TLS, uses S3-managed encryption (no KMS key: artifacts never leave devops, see
+"Roles"), expires objects after 30 days, and is kept when its stack is deleted.
+
+An earlier version had one shared bucket, in a `pipelines-shared` stack. If that stack is still
+deployed, `pnpm account:deploy devops` says so; delete it by hand once the pipelines have been
+updated (they no longer read it), then empty and delete its bucket if wanted.
+
+## A pipeline
+
+```
+Source → Build → staging → prod                       (one stage per environment, in config order)
+                    │         └ Prepare → Approve → Deploy   (an environment that needs approval)
+                    └ Deploy
+```
+
+| Stage | Action | What it does |
+|---|---|---|
+| `Source` | `Source` (CodeConnections, GitHub) | The repository from `devops.github`, branch `main`. **No automatic trigger** (`DetectChanges: false`, no pipeline triggers): the GitHub Action starts each run with `--source-revisions actionName=Source,revisionType=COMMIT_ID,revisionValue=<sha>`. |
+| `Build` | `Build` (CodeBuild) | Installs the toolchain, runs lint, typecheck and test for the unit and every project it depends on, synthesizes every environment (cdk-nag runs), runs the template checks on its `cdk.out/`, and packages the deploy output. Runs once per run. |
+| `<env>` | `Deploy` (CodeBuild) | An environment that needs no approval: deploys its stacks from the Build output (`cdk deploy`). |
+| `<env>` | `Prepare` (CodeBuild), then `Approve` (manual), then `Deploy` (CodeBuild) | An environment with `approvalBefore`, and the last one (`needsApproval` in platform/config). See "Approvals" below. |
+
+**Environments that don't exist yet:** A pipeline stops before the first environment whose account ID in `platform/config` is still a placeholder (111…, 222…, 333…). Such an ID may be someone else's real account, so no pipeline holds a role that could reach it, and a change never skips a missing environment to reach a later one. While prod is a placeholder, pipelines end at staging with no approval; filling in prod's account adds `prod`, with its approval, when the `platform-pipelines` pipeline next runs. See `deployableEnvironments` in platform/config.
+
+**Environments whose account isn't set up for approvals yet:** A pipeline also stops before an environment that needs approval while its `accountSetupVersion` in platform/config is below 1, that is, until a person has deployed the account's change-set role (see "Approvals"). Synthesis of this app then prints `Pipelines stop before <env>.` with what to do: run `pnpm account:deploy <env>`, then set `accountSetupVersion: 1` for that environment and merge. It stops rather than fails because the account can only be deployed from `main` once its account ID is in the config: failing would block the pull request that fills it in.
+
+### Approvals
+
+An approval is answered from the terminal, with `pnpm release:approve` (node_modules/@launchway/release), which
+shows exactly what will change; there is no email. Approving and rejecting need a person at an
+interactive terminal: the command has no option to answer without asking, and without a
+terminal (a script, CI, an agent) it only shows the changes and says that a person must run it
+in their own terminal. Before it shows a summary, it checks that the summary describes this
+approval: this run's change set, the pipeline's unit, the run's commit, and the stage's
+environment with its account and region in platform/config. If not, it can't be approved (only
+rejected). The stage of an environment that needs approval runs three actions, in order:
+
+1. **`Prepare`** creates a CloudFormation change set for each of the environment's stacks,
+   named `launchway-<pipeline execution ID>-<build number>` (the Prepare project's
+   `CODEBUILD_BUILD_NUMBER`, so each attempt has its own name), without executing it, with the account's
+   **change-set role** (`platform-change-sets`, platform/accounts), never the CDK deploy role:
+   `node_modules/@launchway/pipelines/scripts/change-sets.ts prepare` checks the stacks, publishes their assets and creates the
+   change sets (see "What happens before the approval"). Then `node_modules/@launchway/pipelines/scripts/change-sets.ts summarize`
+   describes each change set (DescribeChangeSet, with the same role) and exports three output
+   variables (variable namespace `Prepare-<env>`): `CHANGE_SET`, `CHANGE_SET_IDS` (each stack's
+   change set ID, its ARN: `<stack name>=<ID>`, space separated), `CHANGE_TOTALS` (one line) and
+   `CHANGE_SUMMARY` (every stack's changes: logical ID, type, action, replacement, deletion
+   policy, and the stack's change set ID; JSON, gzip, base64). `release:approve` refuses unless
+   the name is one of this run's and `CHANGE_SET_IDS` lists exactly the IDs in the summary. The build log has the full table too. Replacements, removals
+   and changes to a nested stack (whose own changes are in its nested change set, not in the
+   summary) are marked and warned about.
+2. **`Approve`** waits for the answer, with no notification. Its text in the console has the
+   totals and the command to run.
+3. **`Deploy`** gets `CHANGE_SET` and `CHANGE_SET_IDS` from `Prepare`'s output variables and
+   runs `node_modules/@launchway/pipelines/scripts/change-sets.ts execute`: it first checks every stack's change set and stops
+   before executing anything if one is missing, **isn't the change set whose ID was summarized**
+   (its `ChangeSetId` differs from `CHANGE_SET_IDS`), or can't be executed (it must be
+   executable, be the empty one CloudFormation keeps for a stack with no changes, or already be
+   executed by an earlier attempt of this run). Then it runs
+   `cdk deploy --method=execute-change-set --change-set-name <change set ID> <stack>` for each
+   stack with changes, in dependency order. The CDK CLI describes the change set by that ARN and
+   executes the `ChangeSetId` it gets back, so it executes exactly the change set that was
+   summarized and approved, never a new one or another of the same name. Before executing, the
+   CDK CLI sets the stack's termination protection to what the code says (for a new prod stack,
+   on). For a stack without changes, `execute` turns termination protection on itself when the
+   code asks for it (`UpdateTerminationProtection`, deploy role). Turning protection **off** is
+   never done by the pipeline: the approval doesn't show it, so before executing anything
+   `execute` stops if the code would turn it off on a stack that has it, and a person turns it
+   off by hand, then retries. All of this happens only after the approval.
+
+**Why one stage.** A run keeps a stage from its first action to its last, so no other run of the
+same pipeline can deploy to the environment between `Prepare` and `Deploy`: the change sets
+can't go stale, and a newer run prepares its own only once the older one has left the stage.
+With a separate stage for preparing, a newer run could prepare while the older one deploys,
+against stacks that are about to change.
+
+**Why output variables.** `release:approve` must work with the devops account only, and read as
+little as it can. The summary travels as output variables of the `Prepare` action, which
+`ListActionExecutions` returns (the same permission `release:status` uses), so a person needs no
+access to the target account nor to the artifact bucket, which holds every build's code.
+CodePipeline allows 122,880 bytes for all output variables of one action; the summary is kept
+under 100,000 characters (when it doesn't fit, it keeps every replacement and removal and counts
+the rest, and only the counts as a last resort; the log always has everything).
+
+**Retries.** Rejecting fails the stage. "Retry failed actions" asks for the approval again with
+the same change sets. "Retry all actions" prepares new change sets, under a new name (the build
+number changed), and asks again; the earlier attempt's change sets stay unused (CloudFormation
+deletes a stack's other change sets when one is executed). When `Deploy` stops half-way (a timeout, say), "Retry failed actions" resumes: a stack
+whose change set of this run is already executed (`EXECUTE_COMPLETE`) is skipped, and the rest
+are executed. A stack whose execution failed has rolled back and its change set is used up, so
+`Deploy` says so (and which stacks this attempt and earlier ones deployed); retry all actions,
+or start a new run. `release:status` counts each action by its latest attempt, so a stage
+rejected, retried, approved and deployed shows as succeeded.
+
+**What happens before the approval.** `Prepare` runs code from the commit's build output (the
+cloud assembly and the scripts), so it gets only what preparing needs. Its CodeBuild role may
+assume two roles of the target account, nothing else: the change-set role and the CDK file
+publishing role. With them, `node_modules/@launchway/pipelines/scripts/change-sets.ts prepare`:
+
+1. reads every stack of the environment (DescribeStacks) and stops before anything is published
+   or created when one can't be prepared without deleting it first:
+   - a stack in `ROLLBACK_COMPLETE` or `ROLLBACK_FAILED` (its first creation failed; only deleting
+     it gets it out). A person deletes it, then retries the stage with "Retry all actions";
+   - a stack whose template has no resources (`cdk deploy` would delete it). A person deletes it
+     by hand if it should go;
+2. publishes the stacks' assets (code and templates) to the account's CDK assets bucket with the
+   CDK CLI's `publish-assets` (`--unstable=publish-assets`, CLI 2.1151.0). The CLI writes with the
+   file publishing role and reads the bootstrap version and the bootstrap stack with the
+   change-set role: the script sets each stack's `assumeRoleArn` in Prepare's copy of
+   `manifest.json` to the change-set role, so the CLI never asks for the deploy role (which
+   Prepare couldn't assume anyway);
+3. creates each stack's change set, in dependency order, with the same request
+   `cdk deploy --method=prepare-change-set` makes: the template from the assets bucket
+   (TemplateURL), the capabilities `CAPABILITY_IAM`, `CAPABILITY_NAMED_IAM` and
+   `CAPABILITY_AUTO_EXPAND`, the CDK CloudFormation execution role (`RoleARN`), the stack's tags
+   and notification topics from the cloud assembly, `UsePreviousValue` for every parameter the
+   stack already has (the CLI's `--previous-parameters`; the others, such as SSM parameters, take
+   the template's default, which CloudFormation resolves with the execution role), nested stacks
+   included, type `CREATE` for a stack that doesn't exist yet (or is still `REVIEW_IN_PROGRESS`
+   from an earlier attempt) and `UPDATE` otherwise. It never deletes or replaces a change set:
+   if one of its name already exists (the name is new for every attempt, so something else made
+   it), it stops. It checks that the change set it then finds has the ID CreateChangeSet
+   returned. A change set without changes is kept, and `summarize` and `Deploy` read it as "no
+   changes".
+
+What preparing can touch: the assets bucket (new objects; the file publishing role can also
+overwrite objects there), new change sets, and a new stack's empty shell in
+`REVIEW_IN_PROGRESS`. What it can't: execute or delete a change set, create, update or delete a
+stack, change termination protection or a stack policy, continue or cancel an update, roll back,
+or assume any other role. The change-set role allows only the actions it needs and denies every
+other one explicitly (`NotAction`). Only `Deploy`, after the approval, holds the deploy role.
+
+**Units share the change-set role.** Every unit's `Prepare` for an environment uses the same
+role, which can read every stack and create change sets on any of them. So one unit's `Prepare`
+could create a change set on another unit's stack. It can't delete or replace the
+other unit's pending change set (no `DeleteChangeSet`, and names are unique per stack), and the
+other unit's `Deploy` executes only the change set whose ID its own `Prepare` summarized, so the
+most it can do is make the other unit's Prepare stop (by taking the name its next attempt would
+use, which it would have to guess) or leave unused change sets.
+
+**What the approval guarantees.** Nothing changes in the environment's stacks before the
+approval, and what `Deploy` executes after it is exactly the change set that was summarized
+(checked by ID). It doesn't protect against a compromised build of the **same** unit: that
+build's `Deploy` runs the build's own code with the deploy role after the approval, so the
+approval shows what the change sets do, not that the build is honest. A build output that runs
+malicious code in `Prepare` can create change sets, but none of them runs unless a person
+approves it in `pnpm release:approve`. It can still write
+to the assets bucket with the file publishing role. CloudFormation copies a template when the
+change set is created, but a Lambda function's code is read from the bucket, by its content hash,
+when the change set is executed. So a malicious Prepare could replace the object under a hash
+that an approved change set uses (so could another unit's Prepare or Deploy for the same
+account), and the code deployed would not be the code built. Closing it needs a check of those
+objects' content before execution, or S3 object versions pinned in the template; it is not done
+yet.
+
+**Not tested against AWS yet:**
+
+- Nested stacks (`IncludeNestedStacks`): untested. No unit has nested stacks today.
+- The role has no condition on the change set name: on the first real Prepare (prod, Dec 2026)
+  CloudFormation didn't supply `cloudformation:ChangeSetName` for DescribeChangeSet, so the
+  condition refused it. The `cloudformation:RoleArn` condition, and whether
+  CloudFormation reads the template (`s3:GetObject`, and `kms:Decrypt` through S3, which the
+  role doesn't deny) with the caller's credentials. The first Prepare in an account will show it.
+- **SSM parameters.** Template parameters of type `AWS::SSM::Parameter::Value<…>` (such as
+  `BootstrapVersion`) are resolved when the change set is created, by CloudFormation (with the
+  execution role, as CloudTrail shows for staging), and their resolved values are visible to
+  anyone who can describe the change set (the change-set role, the deploy role). Low impact:
+  secrets live in Secrets Manager, never in SSM parameters the templates read.
+- **cfn-lint E3050** (some versions) on a pipeline with approvals is a false positive: the
+  Prepare roles have an IAM path (`/pipeline-prepare/<env>/`), and the `AWS::IAM::Policy` that
+  grants them their permissions refers to the role by name (`Ref`), which is how IAM attaches a
+  policy and doesn't include the path; CodeBuild gets the role by ARN (`GetAtt`), path included.
+  cfn-lint 1.64.0 doesn't report it.
+
+**Limits.**
+
+- A stack that imports an export that another stack of the same unit only adds in this run can't
+  be prepared until the other stack is deployed: CloudFormation resolves imports when it creates
+  the change set. Deploy such a change in two merges.
+- `AWS::SSM::Parameter::Value` parameters are resolved when the change set is created. If
+  another stack of the same unit changes that parameter in the same run, the change set uses the
+  old value, and executing it deploys the old value. Deploy such a change in two merges.
+- A nested stack shows as one change of its parent stack, marked as risky: its own changes are
+  in the nested stack's change set (CloudFormation console), not in the summary.
+
+The pipeline is type V2, execution mode **SUPERSEDED**, and does not restart when it is updated.
+An EventBridge rule sends every **failed action** of the pipeline (Source, Build or a Deploy) to
+the devops alerts topic (its policy lets EventBridge rules of the account publish): event
+`CodePipeline Action Execution State Change`, `detail.state` `FAILED`, any `detail.type.category`
+but `Approval` (for an approval, FAILED means a person rejected it)
+([event reference](https://docs.aws.amazon.com/codepipeline/latest/userguide/detect-state-changes-cloudwatch-events.html)).
+It watches actions rather than whole runs because a pipeline update ends the runs in progress as
+failed or cancelled without anything having broken; those runs are started again (below), so they
+don't alert.
+
+The `platform-pipelines` pipeline has the same Source and Build, then one stage, `devops`, that
+deploys every stack of this app to the devops account, without approval.
+
+**What SUPERSEDED does here.** A newer run replaces one that is waiting to *enter* a stage. A run
+that waits at an approval holds that stage until it is approved, rejected, or times out after
+7 days: a newer run waits behind it. To ship the newer one, reject the older approval
+(`pnpm release:approve <older commit> --reject "<reason>"`).
+
+**When a pipeline is created, CodePipeline starts it once,** on the latest commit of `main` (trigger
+type `CreatePipeline`). This cannot be turned off. So a new unit's pipeline deploys `main`'s
+latest commit to the first environment right after it is created; later environments wait for
+approval as usual. The GitHub Action's run, pinned to the merge, follows.
+
+**Updating a pipeline** (a change to this app) does not start a run, but CodePipeline lets the
+running actions complete and then fails that pipeline's executions in progress, including one
+waiting at an approval
+([Edit a pipeline](https://docs.aws.amazon.com/codepipeline/latest/userguide/pipelines-edit.html)).
+A change to this app updates every `pipeline-<unit>` stack, so it can end any unit's run. The
+deploy workflow (`node_modules/@launchway/release/src/ci.ts`) handles it:
+
+1. It starts `platform-pipelines` first and waits for its `devops` stage to succeed.
+2. For every other unit whose pipeline was updated during that run, and whose latest run started
+   before the update and ended as failed, cancelled or stopped, without a failed action and not
+   stopped by a person, it starts the unit again, pinned to the workflow's commit (which contains
+   the ended run's commit; on a manual run of an earlier commit, a newer ended run keeps its own
+   commit). A run still finishing its actions is waited for; if it hasn't ended in time, the
+   workflow fails and names it.
+3. Then it starts the affected units, in the order below.
+
+A run that waited at a prod approval is started again from the beginning: it deploys to the first
+environment again (no change there) and waits for approval again.
+
+### Deploy order
+
+When one merge affects a domain's `domain-infra` unit and projects of the same domain, the deploy
+workflow starts the `domain-infra` pipeline first, and each of those projects' pipelines once the
+domain infra's run has succeeded in its first environment stage (the first environment of
+platform/config), so what the domain shares (such as its flag parameters in SSM) exists before a
+project reads it. Every other unit (other domains, sites, projects whose domain infra didn't
+change) starts at once. The wait is at most 30 minutes (`--domain-timeout-minutes`); if the domain
+infra fails or doesn't get there in time (for example, it waits for an approval because the first
+environment needs one), its projects are not started, the workflow fails and says so, and a person
+runs it again once the domain infra has deployed. Later environments are not ordered: in each,
+the project's deploy waits behind its own approval, which comes after the domain infra's.
+
+## Roles
+
+| Role | May do |
+|---|---|
+| Pipeline role (also used by its actions) | Start its CodeBuild projects, use the GitHub connection (`codestar-connections:` and `codeconnections:UseConnection`), read and write the artifact bucket |
+| Build project role | Read and write the artifact bucket, its logs and test reports. **No other AWS access**: synthesis makes no AWS calls |
+| Deploy project role, one per environment | Read the artifact bucket, its logs, and `sts:AssumeRole` **only** on that environment account's CDK bootstrap roles `cdk-hnb659fds-deploy-role-<account>-<region>` (CloudFormation) and `cdk-hnb659fds-file-publishing-role-<account>-<region>` (file assets). The staging deploy can't touch prod. Not the image publishing role (no unit has Docker image assets) nor the lookup role: synthesis makes no lookups, and `cdk deploy` only tries the lookup role to read the deployed template, falling back to the deploy role when it can't assume it (`accessStackForLookupBestEffort` in the CDK CLI). |
+| Prepare project role, one per environment that needs approval | Read the artifact bucket, its logs, and `sts:AssumeRole` **only** on that environment account's change-set role `platform-change-sets` (creates and reads `launchway-*` change sets, never executes them; platform/accounts) and its file publishing role. **Not the deploy role.** Its IAM path is `/pipeline-prepare/<env>/`: the change-set role trusts only devops roles under that path (`aws:PrincipalArn`), so no other role of a pipeline, and no other environment's Prepare, can use it |
+| Deploy project role of an environment that needs approval | Read the artifact bucket, its logs, and `sts:AssumeRole` **only** on that environment account's deploy role, and its read-only lookup role `cdk-hnb659fds-lookup-role-<account>-<region>`: it executes, after the approval, the change sets that already exist and publishes nothing. The CDK CLI's `execute-change-set` reads with the lookup role and exited with an error without it on the first prod deploy, although CloudFormation had succeeded; `execute` now also judges each stack by CloudFormation (change set `EXECUTE_COMPLETE`, stack `CREATE_COMPLETE`/`UPDATE_COMPLETE`), not by the CLI's exit code |
+| `platform-github-actions` (in platform/accounts) | Only `codepipeline:StartPipelineExecution`, `GetPipelineExecution`, `GetPipelineState`, `ListPipelineExecutions` and `ListActionExecutions` on this account's pipelines |
+
+Every pipeline, build and deploy role reaches only its own pipeline's artifact bucket.
+
+Artifacts never leave devops: each deploy runs in CodeBuild here, and the CDK CLI assumes the
+target account's bootstrap roles (trusted with `cdk bootstrap --trust <devops>`), which deploy
+the stacks and publish the assets into that account. So the artifact bucket uses S3-managed
+encryption and no customer-managed KMS key is needed.
+
+## Build and deploy
+
+Every action runs on CodeBuild. By default the Build runs on EC2 ARM (Graviton) Linux small
+(`BUILD_GENERAL1_SMALL`, `ARM_CONTAINER`, 2 vCPUs, 4 GiB), image
+`aws/codebuild/amazonlinux-aarch64-standard:4.0`, and every Deploy and Prepare on the smallest
+Lambda MicroVM (`BUILD_MICROVM_BASE_512MB`, `ARM_LAMBDA_MICROVM`); a unit may choose otherwise
+for either step (see "Compute" below). No privileged mode, no cache, one-hour timeout. Each project has a
+log group kept one month. The buildspecs are in `node_modules/@launchway/pipelines/src/buildspecs.ts` (part of the pipeline
+definition, so they change through this app), and are the same on either compute. Every step
+first prints its compute, image and tool versions, and ends with a hint when it fails (see
+"What a step's log tells you", under "Compute").
+
+**Build** (from the repository root):
+
+1. `scripts/install-toolchain.sh all`: Node.js at the exact version in `.node-version` (the same
+   file GitHub Actions reads, so CI and the pipelines run the same Node.js), verified against a
+   SHA256 pinned per version; pnpm at the exact root `packageManager` version, from the npm
+   registry (the `pnpm` package and its native binary `@pnpm/exe.linux-arm64`), each verified
+   against a SHA512 pinned per version; uv at a pinned version, verified against a pinned SHA256.
+   Then `uv python install` (`.python-version`).
+2. `pnpm install --frozen-lockfile --ignore-scripts` and `uv sync --locked`. `--ignore-scripts`
+   because the source is a zip without `.git`, so the root `prepare` script (`lefthook install`)
+   would fail; no dependency may run install scripts anyway (`allowBuilds`).
+3. `nx graph`, then `pnpm exec launchway-pipeline unit-projects` lists the unit and every project
+   it depends on; `nx run-many -t lint typecheck test -p <that list>`.
+4. `pnpm synth <unit>` (every environment, cdk-nag), then the template checks
+   (`pnpm exec launchway-check templates`) in the unit's folder.
+5. The output artifact: `cdk.out/` (the cloud assembly with its assets), `aws-cdk/` (the
+   repository's own CDK CLI, copied from `node_modules`, at the version in the lockfile),
+   `install-toolchain.sh`, `.node-version`, `build-info.txt`, and `stacks-for.ts` and
+   `change-sets.ts` (copied by `pnpm exec launchway-pipeline copy-steps`, from `@launchway/pipelines`).
+
+A commit from before the move to `packages/` has none of these bins; for it each of those commands
+runs the script at its old path instead (decision 0005, "Rollout").
+
+**Deploy** (from the Build output, once per environment):
+
+1. `install-toolchain.sh node`: the same Node.js.
+2. `node stacks-for.ts cdk.out <account> <region>`: the stacks whose environment in
+   `manifest.json` is exactly `aws://<account>/<region>`. It fails if none matches or a stack has
+   no concrete environment.
+3. `node aws-cdk/bin/cdk deploy --app cdk.out --exclusively --require-approval never --ci <stacks>`.
+
+In an environment that needs approval, `Prepare` and `Deploy` do this instead (see "Approvals"):
+
+- Prepare: `node change-sets.ts name "$PIPELINE_EXECUTION_ID" "$CODEBUILD_BUILD_NUMBER"` (the change set name), then
+  `node change-sets.ts prepare cdk.out <account> <region> <name> aws-cdk/bin/cdk` (checks the
+  stacks, runs `node aws-cdk/bin/cdk publish-assets --unstable=publish-assets --app cdk.out --exclusively --ci --no-notices <stacks>`,
+  creates the change sets), then `node change-sets.ts summarize cdk.out <account> <region> <name> /tmp/change-summary`.
+- Deploy: with `CHANGE_SET` and `CHANGE_SET_IDS` from Prepare's output variables,
+  `node change-sets.ts execute cdk.out <account> <region> "$CHANGE_SET" aws-cdk/bin/cdk`, which
+  checks each change set's ID against `CHANGE_SET_IDS`, then runs `node aws-cdk/bin/cdk deploy --app cdk.out --method=execute-change-set --change-set-name <change set ID> --require-approval never --ci <stack>`
+  per stack with changes.
+
+`change-sets.ts` calls CloudFormation with the AWS CLI of the CodeBuild image (both steps check
+that the image has it before anything else), with temporary credentials of one role of the target
+account: in Prepare the change-set role (`CHANGE_SET_ROLE_ARN`), in Deploy the CDK deploy role
+(`DEPLOY_ROLE_ARN`). Those credentials never reach the CDK CLI, which starts from the CodeBuild
+role and assumes the roles the cloud assembly names. The `--method` values are those of the
+repository's `aws-cdk` CLI (2.1151.0): `execute-change-set` takes exactly one stack, publishes no
+assets, and refuses a change set that can't be executed.
+
+To update Node.js or pnpm, change `.node-version` or the root `packageManager` and add the new
+version's checksums to the tables in `scripts/install-toolchain.sh` (the script says where to find
+them); a test fails until the tables have the versions those files name. Renovate opens these
+updates as their own pull request (`toolchain (add checksums)`), which fails CI until the
+checksums are added. To update uv, change `UV_VERSION` and its SHA256 there.
+
+## Compute
+
+Each pipeline step runs on one of these, by name:
+
+| Name | CodeBuild compute | Base vCPUs, memory | Peak (4×) | Disk |
+|---|---|---|---|---|
+| `arm-small` | EC2: `ARM_CONTAINER`, `BUILD_GENERAL1_SMALL`, image `aws/codebuild/amazonlinux-aarch64-standard:4.0` | 2, 4 GiB | none | 64 GB |
+| `microvm-512mb` | Lambda MicroVM: `ARM_LAMBDA_MICROVM`, `BUILD_MICROVM_BASE_512MB` | 0.25, 0.5 GiB | 1, 2 GiB | 10 GB |
+| `microvm-1gb` | `ARM_LAMBDA_MICROVM`, `BUILD_MICROVM_BASE_1GB` | 0.5, 1 GiB | 2, 4 GiB | 16 GB |
+| `microvm-2gb` | `ARM_LAMBDA_MICROVM`, `BUILD_MICROVM_BASE_2GB` | 1, 2 GiB | 4, 8 GiB | 32 GB |
+| `microvm-4gb` | `ARM_LAMBDA_MICROVM`, `BUILD_MICROVM_BASE_4GB` | 2, 4 GiB | 8, 16 GiB | 64 GB |
+| `microvm-8gb` | `ARM_LAMBDA_MICROVM`, `BUILD_MICROVM_BASE_8GB` | 4, 8 GiB | 16, 32 GiB | 128 GB |
+
+Every MicroVM size uses the image `aws/codebuild/amazonlinux-aarch64-lambda-microvm-standard:nodejs26`
+(Amazon Linux 2023, aarch64, runs as root). The actions install their own Node.js anyway, from
+`.node-version`. Sources:
+[Lambda MicroVM](https://docs.aws.amazon.com/codebuild/latest/userguide/lambda-microvm.html),
+[compute types](https://docs.aws.amazon.com/codebuild/latest/userguide/build-env-ref-compute-types.html),
+[images](https://docs.aws.amazon.com/codebuild/latest/userguide/lambda-microvm-compute-images.html).
+
+**Choosing.** Two steps are chosen separately: `build` (the Build action) and `deploy` (every
+action that deploys to an environment: Deploy, and Prepare where an approval follows).
+
+- The repository's default is `pipelines.compute` in `platform/config/environments.ts`:
+  `arm-small` for `build`, and `microvm-512mb` for `deploy` since the December 2026 trial (see
+  docs/decisions/0003-build-compute.md and "The trial" below). Changing it changes every
+  pipeline's cost, so it needs the platform owners' approval (AGENTS.md, hard rule 2).
+- A unit overrides the default in its own `package.json` (the CDK app's, such as
+  `domains/<d>/projects/<p>/infra/package.json`), for one step or both:
+
+  ```json
+  "launchway": { "compute": { "deploy": "microvm-1gb" } }
+  ```
+
+  Deploy-unit discovery (`findDeployUnits`, node_modules/@launchway/platform-shared) reads it, and fails with the file
+  and the valid names on anything else. The change reaches the unit's pipeline when the
+  `platform-pipelines` pipeline next runs (its synthesis reads every unit's `package.json`).
+- **To switch a unit's deploys back to EC2**, set its deploy step to `arm-small` and merge:
+
+  ```json
+  "launchway": { "compute": { "deploy": "arm-small" } }
+  ```
+
+  To return a unit to the repository default, remove the key and merge.
+
+**What a step's log tells you.** Every step (Build, Deploy, Prepare) starts its log with its
+compute, its CodeBuild compute type and where that was chosen, then its image and the version of
+each tool it takes from the image (`bash`, `curl`, `tar`, `sha256sum`, `aws`), or `not on this
+image`:
+
+```
+Compute: microvm-512mb (BUILD_MICROVM_BASE_512MB), from the repository default (platform/config pipelines.compute.deploy)
+Image: aws/codebuild/amazonlinux-aarch64-lambda-microvm-standard:nodejs26
+bash: GNU bash, version …
+aws: aws-cli/2.… Python/… Linux/… exe/aarch64…
+```
+
+A step that follows the default says `from the repository default (platform/config
+pipelines.compute.deploy)` (or `.build`), as above; a step its unit chose says `from
+launchway.compute.<step> in <the unit's package.json>`. The values come from the buildspec's `LAUNCHWAY_COMPUTE*`
+variables, which the synthesis fills from the unit's choice over the default
+(`computeVariables` in `node_modules/@launchway/pipelines/src/buildspecs.ts`).
+
+- **The AWS CLI.** Prepare and the Deploy after an approval call `aws` (through
+  `node_modules/@launchway/pipelines/scripts/change-sets.ts`); the other steps don't need it, and print its version only to show
+  whether the image has it. If it is missing, those two steps fail at once, before installing
+  anything, with a message naming the compute and the line to change (set
+  `launchway.compute.deploy` in the unit's `package.json` to `arm-small`, whose image has it).
+- **When a step fails**, it ends with a hint: which compute it ran on; that if the log above shows
+  the process was killed (exit code 137, `Killed`), `JavaScript heap out of memory`, `No space
+  left on device` or `command not found`, the compute may be too small or lack a tool; and the
+  line to change: `launchway.compute.<build|deploy>` in the unit's `package.json`, set to a larger
+  size (the MicroVM sizes above the current one; from `arm-small`, `microvm-4gb` or
+  `microvm-8gb`) or `arm-small`, then merge. It is the `finally` of every phase, printed only when
+  `CODEBUILD_BUILD_SUCCEEDING` is `0`. It can't change the step's result: CodeBuild fails a phase
+  when any command failed, whatever `finally` does, and the hint's own command always exits 0.
+  A step whose machine dies outright (the build never gets to `finally`) shows no hint; its
+  CodeBuild phase details then say why.
+
+**Cost** (us-east-1, December 2026):
+
+- `arm-small`: $0.0034 a minute, **billed by the minute, rounded up**. 100 free minutes a month
+  (general1.small or arm1.small, on-demand EC2), shared by every project in the account.
+- MicroVM: **billed by the second, at least 60 seconds a step**, at $0.0000332333 per
+  vCPU-second and $0.0000044 per GB-second. The base size is billed for the whole step; usage
+  above it (up to 4×) only while the step uses it. No free tier. So the base costs, a minute:
+  `microvm-512mb` $0.00063, `1gb` $0.00126, `2gb` $0.00252, `4gb` $0.00504, `8gb` $0.0101.
+- CodePipeline's $0.002 per action minute is the same on either.
+
+What that means for the steps measured on `arm-small`:
+
+| Step | Time on arm-small | arm-small | microvm-512mb (base only) |
+|---|---|---|---|
+| Deploy, short | 10–60 s | 1 min: $0.0034 | 60 s minimum: $0.00063 |
+| Deploy, typical slow | 75 s | 2 min: $0.0068 | $0.00079 |
+| Deploy, longest seen | 340 s | 6 min: $0.0204 | $0.0036 |
+| Build | 50–65 s of CPU-bound work, 2–4 s to start | 1–2 min: $0.0034–$0.0068 | not suited: see below |
+
+Deploy steps mostly wait on CloudFormation, so a small MicroVM base does the job, and the per
+second billing saves the rounding up. The Build needs its CPUs the whole time: on MicroVM its
+2 vCPUs would be billed as base or burst for the whole step ($0.0050 a minute on `microvm-4gb`,
+about $0.0045 on `microvm-2gb` bursting to 2 vCPUs), more than `arm-small`'s $0.0034. Keep the
+Build on `arm-small`. While the account stays within the 100 free EC2 minutes a month, `arm-small` costs
+nothing and MicroVM does: MicroVM saves money once the pipelines use more than that.
+
+**Limits of MicroVM** (CodeBuild refuses a project or build that uses them): ARM only; build
+timeout from 5 to 480 minutes; only CodeBuild-managed images (no custom image, private registry
+or `SERVICE_ROLE` pull credentials); no VPC or EFS; no reserved capacity fleets or
+`computeConfiguration`; no batch builds; no local cache (S3 or none); no Docker image server, no
+`hostKernel`, no Session Manager debugging. These projects use none of them: no cache, no VPC,
+single builds, a managed image, one hour. Docker would need privileged mode, which these
+projects don't use.
+
+**How it is built.** aws-cdk-lib (2.279.0) has no MicroVM types, so `node_modules/@launchway/pipelines/src/compute.ts` builds the
+project as `arm-small` and overrides `Environment.Type`, `Environment.ComputeType` and
+`Environment.Image` on the CloudFormation resource; CloudFormation's schema for
+`AWS::CodeBuild::Project` takes them as strings. CDK's built-in CloudFormation validation still
+lists the older values, so the synthesis of a unit on MicroVM shows two `W3030` warnings
+(`Environment.Type`, `Environment.ComputeType` not one of …). They are warnings only, and go away
+when aws-cdk-lib's schema learns MicroVM.
+
+**The trial.** In December 2026 `invoice-worker-infra` deployed on `microvm-512mb` in staging and
+prod while everything else stayed on `arm-small`. A deploy runs the CDK CLI on a `cdk.out` (about
+290 MB of memory measured for `cdk ls --app cdk.out`; publishing the 39 MB Lambda asset and
+waiting on CloudFormation add a little), which fits the 0.5 GiB base, with up to 2 GiB and 1 vCPU
+when it needs more. Every run succeeded, as fast as on `arm-small`, for a fraction of the cost,
+so `microvm-512mb` became the repository default for deploy steps; builds stay on `arm-small`.
+The figures are in docs/decisions/0003-build-compute.md, "Trial result".
+
+## Cost
+
+No fixed monthly cost: CodePipeline V2 has no per-pipeline fee, CodeBuild projects, EventBridge
+rules, the SNS topic and the empty artifact buckets cost nothing idle, and there is no KMS key.
+
+| Item | Price (us-east-1, December 2026) |
+|---|---|
+| CodePipeline V2 | $0.002 per action execution minute (manual approvals are free); 100 free minutes a month |
+| CodeBuild ARM small | $0.0034 per build minute; 100 free minutes a month (general1.small or arm1.small) |
+| CodeBuild Lambda MicroVM (deploy steps by default) | Per second, 60 s minimum: $0.0000332333 per vCPU-second and $0.0000044 per GB-second; no free tier. See "Compute" |
+| Artifacts | S3 storage and requests, each pipeline's bucket expiring objects after 30 days |
+| Logs | CloudWatch Logs ingestion and storage, kept one month |
+
+A run's action minutes count while CodeBuild runs, so each minute of build on `arm-small` costs
+about $0.0054, and each minute of deploy on `microvm-512mb` about $0.0026 (billed by the second,
+60 s minimum). A project run (a 10-minute build and a 3-minute staging deploy) is about 13
+minutes, or roughly $0.06; a prod deploy adds about $0.01, plus a minute or two for `Prepare`
+(under $0.01).
+
+## Removing a deploy unit
+
+Removing a unit's folder removes its pipeline from the synthesis, but `cdk deploy` never deletes
+a stack, so `pipeline-<unit>` stays deployed (and `pnpm account:deploy devops` lists it). A person
+removes it: turn off its termination protection and delete it in the devops account. Its artifact
+bucket is kept; it empties itself within 30 days, then can be deleted by hand. Deleting the
+pipeline does not delete what it deployed: delete the unit's own stacks in each environment first,
+by hand.
+
+## Synthesizing and testing
+
+```sh
+pnpm synth platform-pipelines    # one pipeline-<unit> per unit, into cdk.out/
+pnpm test @launchway/pipelines   # the app, the buildspecs and the scripts, with fixtures
+pnpm test platform-pipelines     # this repository's deploy units and install-toolchain.sh
+```
+
+Synthesis makes no AWS calls. The tests of `@launchway/pipelines` synthesize the app with fixture units and three
+environments, and cover: one stack per unit; stage order and approval placement; stopping before
+an environment that needs approval until its account has the change-set role, and the warning
+that says what to run; Prepare, Approve and Deploy in one stage, the approval without a
+notification, and the commands that prepare and execute the change sets; each deploy and prepare
+role's assume-role scope (Prepare: only the change-set and file publishing roles, never the
+deploy role) and the Prepare roles' IAM path; no trigger on the source; V2, SUPERSEDED and no restart on update;
+the failure rule; each pipeline's own artifact bucket and that no role reaches another; the
+compute of each step (the default, a unit's override, a unit switching its deploys back to
+`arm-small`, every MicroVM size, and that a MicroVM
+project uses no cache, VPC or batch and differs from `arm-small` only in its environment); the
+scripts (`change-sets.ts` against a fake CloudFormation: the change set name, the stacks it
+refuses to prepare, the order of preparing (check, manifest, publish, create; nothing created
+when publishing fails), the CreateChangeSet request for new and existing stacks, never replacing
+a change set, failures, the IDs exported, Deploy refusing a change set whose ID isn't the
+summarized one, termination protection of stacks without changes, and the manifest it gives the
+CDK CLI), the toolchain checksums and the
+buildspecs. The deploy workflow's restart and ordering
+logic is tested in `node_modules/@launchway/release/src/ci.test.ts`, and the workflow's input checks in
+`node_modules/@launchway/release/src/workflow.test.ts`.
+
+===== docs/launchway/README.md =====
+# Launchway
+
+This repository was created with [Launchway](https://www.npmjs.com/package/create-launchway). Its
+documentation, copied with the version this repository was created with:
+
+| Document | What it covers |
+|---|---|
+| [design.md](design.md) | The whole design: layout, tooling, accounts, network, entry points, events, SQL, security, costs, pipelines, patterns, agents |
+| [accounts.md](accounts.md) | The account setup (`platform/accounts`): its stacks, the parameters it publishes, `pnpm account:bootstrap` and `pnpm account:deploy` |
+| [pipelines.md](pipelines.md) | The pipelines (`platform/pipelines`): deploy units, stages, approvals, roles, compute, cost |
+| [decisions/](decisions/README.md) | Launchway's decision records |
+
+Don't edit these files: `pnpm launchway update` refreshes them. This repository's own decisions
+go in [`../decisions/`](../decisions/README.md).
+
+===== domains/.gitkeep =====
+
+===== lefthook.yml =====
+# Git hooks for people and agents alike. Installed by `lefthook install` (run by `pnpm install`).
+# Do not skip them with --no-verify: the same checks run again on every pull request.
+# Docs: https://lefthook.dev
+
+glob_matcher: doublestar
+
+pre-commit:
+  parallel: true
+  jobs:
+    # Blocks the commit if a staged change contains a secret, so it never enters history.
+    # Config: .gitleaks.toml. If a real secret was ever committed anywhere, rotate it.
+    - name: gitleaks
+      run: |
+        if ! command -v gitleaks >/dev/null 2>&1; then
+          echo "gitleaks is not installed. Install it (macOS: brew install gitleaks) and commit again."
+          exit 1
+        fi
+        gitleaks git --pre-commit --staged --ignore-gitleaks-allow --redact --no-banner --verbose
+
+    - name: biome
+      glob: "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json,jsonc}"
+      run: pnpm exec biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+
+    - name: ruff
+      glob: "**/*.{py,pyi}"
+      group:
+        piped: true
+        jobs:
+          - name: ruff-check
+            run: uv run --frozen ruff check --force-exclude {staged_files}
+          - name: ruff-format
+            run: uv run --frozen ruff format --check --force-exclude {staged_files}
+
+===== libs/py/.gitkeep =====
+
+===== libs/ts/.gitkeep =====
+
+===== nx.json =====
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "neverConnectToCloud": true,
+  "analytics": false,
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "sharedGlobals"],
+    "sharedGlobals": ["{workspaceRoot}/.node-version", "{workspaceRoot}/.python-version"],
+    "production": [
+      "default",
+      "!{projectRoot}/**/*.test.ts",
+      "!{projectRoot}/vitest.config.ts",
+      "!{projectRoot}/tests/**/*"
+    ]
+  },
+  "plugins": [
+    {
+      "plugin": "@nx/js/typescript",
+      "options": {
+        "typecheck": {
+          "targetName": "typecheck"
+        },
+        "build": false
+      }
+    },
+    {
+      "plugin": "@nx/vitest",
+      "options": {
+        "testTargetName": "test"
+      }
+    },
+    {
+      "plugin": "@nxlv/python",
+      "options": {
+        "packageManager": "uv"
+      }
+    }
+  ],
+  "targetDefaults": {
+    "lint": {
+      "cache": true
+    },
+    "typecheck": {
+      "cache": true
+    },
+    "test": {
+      "cache": true
+    }
+  }
+}
+
+===== package.json =====
+{
+  "name": "acme-platform",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "prepare": "lefthook install",
+    "check": "uv lock --check && pnpm format:check && launchway-run lint,typecheck,test,synth && pnpm check:boundaries && pnpm check:lockfiles && pnpm check:contracts && pnpm check:templates && pnpm knowledge --check",
+    "check:boundaries": "launchway-check boundaries",
+    "check:lockfiles": "launchway-check lockfiles",
+    "check:contracts": "launchway-check contracts",
+    "check:templates": "launchway-check templates",
+    "account:bootstrap": "launchway-account bootstrap",
+    "account:deploy": "launchway-account deploy",
+    "knowledge": "launchway-knowledge",
+    "new": "launchway new",
+    "launchway": "launchway",
+    "release:affected": "launchway-release affected",
+    "release:approve": "launchway-release approve",
+    "release:compute": "launchway-release compute",
+    "release:status": "launchway-release status",
+    "lint": "launchway-run lint",
+    "typecheck": "launchway-run typecheck",
+    "test": "launchway-run test",
+    "synth": "launchway-run synth",
+    "format": "biome check --write --linter-enabled=false . && uv run --frozen ruff check --select I --fix . && uv run --frozen ruff format .",
+    "format:check": "biome check --linter-enabled=false . && uv run --frozen ruff format --check ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@launchway/accounts": "catalog:",
+    "@launchway/cdk-patterns": "catalog:",
+    "@launchway/common": "catalog:",
+    "@launchway/config": "catalog:",
+    "@launchway/flags": "catalog:",
+    "@launchway/knowledge": "catalog:",
+    "@launchway/nx": "catalog:",
+    "@launchway/pipelines": "catalog:",
+    "@launchway/platform-shared": "catalog:",
+    "@launchway/release": "catalog:",
+    "@launchway/repo-checks": "catalog:",
+    "@nx/js": "catalog:",
+    "@nx/vitest": "catalog:",
+    "@nxlv/python": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "aws-cdk": "catalog:",
+    "lefthook": "catalog:",
+    "nx": "catalog:",
+    "pyright": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}
+
+===== platform/accounts/accounts.test.ts =====
+// This repository's account setup, from its own config. The stacks themselves are tested in
+// Launchway's repository (@launchway/accounts).
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { accountsApp } from "@launchway/accounts";
+import { config } from "@platform/config";
+import { App } from "aws-cdk-lib";
+import { describe, expect, it } from "vitest";
+
+/** Synthesizes every account of this repository and returns the stack IDs. */
+function stackIds(): string[] {
+  const outdir = mkdtempSync(path.join(tmpdir(), "platform-accounts-"));
+  try {
+    const app = new App({ outdir });
+    accountsApp({ config, app });
+    return app.synth().stacks.map((stack) => stack.id);
+  } finally {
+    rmSync(outdir, { recursive: true, force: true });
+  }
+}
+
+describe("this repository's accounts", () => {
+  const ids = stackIds();
+
+  it("give devops its baseline, its alerts and the devops stack", () => {
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "platform-baseline-devops",
+        "platform-alerts-devops",
+        "platform-devops-devops",
+      ]),
+    );
+  });
+
+  it("give every environment its network, bus, API, frontends and change-set role", () => {
+    for (const { name } of config.environments) {
+      expect(ids).toEqual(
+        expect.arrayContaining(
+          ["baseline", "alerts", "network", "events", "api", "frontends", "change-sets"].map(
+            (part) => `platform-${part}-${name}`,
+          ),
+        ),
+      );
+    }
+  });
+});
+
+===== platform/accounts/main.ts =====
+// The account setup app: every account's stacks (platform-<part>-<account>), or one account's
+// with `-c account=<name>` or LAUNCHWAY_ACCOUNT=<name>. `pnpm synth platform-accounts` writes
+// every account to cdk.out/. Deploying is for a person: `pnpm account:deploy <account>`.
+import { accountsApp } from "@launchway/accounts";
+import { config } from "@platform/config";
+
+accountsApp({ config }).app.synth();
+
+===== platform/accounts/package.json =====
+{
+  "name": "@platform/accounts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Account setup (CDK): security baseline, budget, network, event bus, alerts, API domain, frontend bucket, optional security modules and the devops account. Deployed from a laptop by a person.",
+  "type": "module",
+  "nx": {
+    "name": "platform-accounts",
+    "tags": [
+      "scope:platform",
+      "type:project"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "synth": {
+        "command": "rm -rf cdk.out && node main.ts",
+        "options": {
+          "cwd": "{projectRoot}",
+          "env": {
+            "CDK_OUTDIR": "cdk.out"
+          }
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production"
+        ],
+        "outputs": [
+          "{projectRoot}/cdk.out"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/accounts": "catalog:",
+    "@platform/config": "workspace:*",
+    "aws-cdk-lib": "catalog:",
+    "constructs": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}
+
+===== platform/accounts/README.md =====
+# @platform/accounts
+
+The account setup: one CDK app that creates what every project needs in each AWS account. A
+**person** deploys it from a laptop with `pnpm account:bootstrap <account>` and
+`pnpm account:deploy <account>`; agents and pipelines never deploy it. Settings come from
+`platform/config/environments.ts`.
+
+This folder holds only this repository's part: `main.ts` passes `config` from
+`@platform/config` to `accountsApp()`, and `accounts.test.ts` checks that every account gets
+its stacks. The stacks and the commands are Launchway's, in `@launchway/accounts`.
+
+Everything about it is in [`docs/launchway/accounts.md`](../../docs/launchway/accounts.md).
+
+===== platform/accounts/tsconfig.json =====
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "out-tsc",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": ["main.ts", "*.test.ts", "scripts/**/*.ts", "vitest.config.ts"],
+  "references": [
+    {
+      "path": "../config"
+    }
+  ]
+}
+
+===== platform/accounts/vitest.config.ts =====
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["*.test.ts", "scripts/**/*.test.ts"],
+    // Synthesizing every account takes a few seconds.
+    testTimeout: 120_000,
+  },
+});
+
+===== platform/config/environments.test.ts =====
+// This repository's values: the checks themselves are tested in @launchway/config.
+import { describe, expect, it } from "vitest";
+import {
+  config,
+  deployableEnvironments,
+  devops,
+  environments,
+  getEnvironment,
+  isPlaceholderAccountId,
+  isProduction,
+  needsApproval,
+  pipelines,
+  validateAccountSetup,
+  validateDevops,
+  validateEnvironments,
+  validatePipelines,
+} from "./index.ts";
+
+const off = {
+  waf: "off",
+  cloudTrail: false,
+  guardDuty: false,
+  securityHub: false,
+  inspector: false,
+  orgPolicies: false,
+} as const;
+
+describe("the repository's environments", () => {
+  it("are staging, then prod, with NAT and every security module off", () => {
+    expect(environments.map((e) => e.name)).toEqual(["staging", "prod"]);
+    for (const e of environments) {
+      expect(e.nat).toBe("none");
+      expect(e.security).toEqual(off);
+    }
+  });
+
+  it("pass validation, including the account setup settings", () => {
+    expect(validateEnvironments(environments, devops)).toEqual([]);
+    expect(validateAccountSetup(environments, devops)).toEqual([]);
+    expect(validateDevops(devops)).toEqual([]);
+  });
+
+  // Changing an address range replaces the environment's network: never do it once deployed.
+  it("keep their address plan: one /16 each, without overlap", () => {
+    expect(environments.map((e) => [e.name, e.cidr])).toEqual([
+      ["staging", "10.10.0.0/16"],
+      ["prod", "10.20.0.0/16"],
+    ]);
+  });
+
+  it("keep events for the included 24 hours and set no DNS domain yet", () => {
+    for (const e of environments) {
+      expect(e.events.retentionDays).toBe(1);
+      expect(e.dnsDomain).toBeUndefined();
+    }
+  });
+
+  it("treat the last environment as production, with an approval before it", () => {
+    const last = getEnvironment(environments, "prod");
+    expect(isProduction(last, environments)).toBe(true);
+    expect(needsApproval(last, environments)).toBe(true);
+  });
+
+  // Pipelines stop before the first account that is still a placeholder, and before an
+  // environment that needs an approval until its accountSetupVersion is 1. Update this list when
+  // you fill in an account or raise accountSetupVersion.
+  it("reach the pipelines: staging", () => {
+    expect(deployableEnvironments(environments).map((e) => e.name)).toEqual(["staging"]);
+  });
+});
+
+describe("the repository's accounts", () => {
+  it("are the ones this repository was created with", () => {
+    expect(devops.account).toBe("123456789012");
+    expect(environments.map((e) => [e.name, e.account])).toEqual([
+      ["staging", "234567890123"],
+      ["prod", "333333333333"],
+    ]);
+  });
+
+  // A placeholder (111111111111, 222222222222, 333333333333) is replaced once the account exists.
+  it("mark the accounts still to be filled in", () => {
+    expect(isPlaceholderAccountId(devops.account)).toBe(false);
+    expect(environments.map((e) => isPlaceholderAccountId(e.account))).toEqual([false, true]);
+  });
+});
+
+describe("the repository's pipelines", () => {
+  it("build on EC2 ARM small and deploy on the smallest MicroVM by default", () => {
+    expect(pipelines.compute).toEqual({ build: "arm-small", deploy: "microvm-512mb" });
+    expect(validatePipelines(pipelines)).toEqual([]);
+  });
+});
+
+describe("config", () => {
+  it("holds the values of environments.ts, checked by defineConfig", () => {
+    expect(config).toEqual({ devops, environments, pipelines });
+  });
+});
+
+===== platform/config/environments.ts =====
+// The only list of AWS accounts and stages in this repository (design.md section 5,
+// "Environments"). Every pipeline, the account setup and every project stack follow it, through
+// `config` in index.ts. The types and the checks are in @launchway/config.
+//
+// Changing a NAT mode or a security switch adds a fixed monthly cost: it needs the platform
+// owners' approval (AGENTS.md, hard rule 2; design.md section 5, "What costs money").
+import type {
+  DevopsAccount,
+  EnvironmentConfig,
+  PipelinesConfig,
+  SecuritySwitches,
+} from "@launchway/config";
+
+// Each account's alerts and budget warnings go to a shared mailbox for that account. Never a
+// person's own address: alerts must reach whoever is on duty.
+const devopsEmail = "aws-devops@example.net";
+const stagingEmail = "aws-staging@example.net";
+const prodEmail = "aws-prod@example.net";
+
+/** The account that holds every pipeline. It is not an environment: nothing of a project runs there. */
+export const devops: DevopsAccount = {
+  account: "123456789012",
+  region: "eu-west-1",
+  budget: { monthlyUsd: 20, email: devopsEmail },
+  alertEmail: devopsEmail,
+  // The GitHub owner (organization or user) and repository of this code.
+  // If GitHub signs this repository's OIDC tokens with its immutable subject, add
+  // `ids: { owner: <owner id>, repo: <repo id> }` (see `GitHubRepository` in @launchway/config).
+  github: { owner: "acme", repo: "acme-platform" },
+  security: {
+    waf: "off",
+    cloudTrail: false,
+    guardDuty: false,
+    securityHub: false,
+    inspector: false,
+    orgPolicies: false,
+  },
+};
+
+/**
+ * Every pipeline's settings. Changing the default compute changes what every pipeline step costs:
+ * see docs/launchway/pipelines.md, "Compute", and docs/launchway/decisions/0003-build-compute.md.
+ */
+export const pipelines: PipelinesConfig = {
+  compute: { build: "arm-small", deploy: "microvm-512mb" },
+};
+
+const allOff: SecuritySwitches = {
+  waf: "off",
+  cloudTrail: false,
+  guardDuty: false,
+  securityHub: false,
+  inspector: false,
+  orgPolicies: false,
+};
+
+/** The environments in deployment order. A change reaches them one after another. */
+export const environments: readonly EnvironmentConfig[] = [
+  {
+    name: "staging",
+    account: "234567890123",
+    region: "eu-west-1",
+    cidr: "10.10.0.0/16",
+    nat: "none",
+    security: allOff,
+    projectApis: { attachWaf: false, mapToDomain: false },
+    budget: { monthlyUsd: 50, email: stagingEmail },
+    alertEmail: stagingEmail,
+    // accountSetupVersion: once a person has deployed the account setup here
+    // (`pnpm account:deploy staging`), set it to 1 in a pull request. Until then the pipelines
+    // stop before this environment if it needs an approval (docs/launchway/accounts.md,
+    // "The change-set role").
+    events: { retentionDays: 1 },
+  },
+  {
+    name: "prod",
+    // A placeholder: put the account's real 12-digit ID here once the account exists. Until
+    // then the pipelines stop before prod, and `pnpm account:*` refuses it.
+    account: "333333333333",
+    region: "eu-west-1",
+    cidr: "10.20.0.0/16",
+    nat: "none",
+    security: allOff,
+    projectApis: { attachWaf: false, mapToDomain: false },
+    approvalBefore: true,
+    budget: { monthlyUsd: 100, email: prodEmail },
+    alertEmail: prodEmail,
+    // accountSetupVersion: once a person has deployed the account setup here
+    // (`pnpm account:deploy prod`), set it to 1 in a pull request. Until then the pipelines
+    // stop before this environment if it needs an approval (docs/launchway/accounts.md,
+    // "The change-set role").
+    events: { retentionDays: 1 },
+  },
+];
+
+===== platform/config/index.ts =====
+// This repository's config: its values (environments.ts), checked by defineConfig() from
+// @launchway/config. Projects and the platform apps import `config` from here and pass it to the
+// Launchway packages; commands load it with loadRepoConfig().
+import { defineConfig } from "@launchway/config";
+import { devops, environments, pipelines } from "./environments.ts";
+
+export const config = defineConfig({ devops, environments, pipelines });
+
+export * from "@launchway/config";
+export { devops, environments, pipelines };
+
+===== platform/config/package.json =====
+{
+  "name": "@platform/config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "This repository's config: the ordered list of environments (accounts, regions, network and security switches) every project deploys through, the devops account and the pipeline settings.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.ts",
+      "default": "./index.ts"
+    }
+  },
+  "nx": {
+    "tags": [
+      "scope:platform",
+      "type:lib"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/config": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}
+
+===== platform/config/tsconfig.json =====
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "out-tsc",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": ["*.ts"]
+}
+
+===== platform/config/vitest.config.ts =====
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["*.test.ts"],
+  },
+});
+
+===== platform/pipelines/main.ts =====
+// The pipelines app: one `pipeline-<unit>` stack per deploy unit, all in the devops account.
+// `pnpm synth platform-pipelines` writes them to cdk.out/. A person deploys it once with
+// `pnpm account:deploy devops`; after that, its own pipeline updates it.
+import { pipelinesApp } from "@launchway/pipelines";
+import { config, findRepoRoot } from "@platform/config";
+
+pipelinesApp({ config, repoRoot: findRepoRoot(import.meta.dirname) }).app.synth();
+
+===== platform/pipelines/package.json =====
+{
+  "name": "@platform/pipelines",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The pipelines (CDK): one AWS CodePipeline per deploy unit in the devops account, plus their shared artifact bucket. A person deploys it once; after that it updates itself.",
+  "type": "module",
+  "nx": {
+    "name": "platform-pipelines",
+    "tags": [
+      "scope:platform",
+      "type:project"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "synth": {
+        "command": "rm -rf cdk.out && node main.ts",
+        "options": {
+          "cwd": "{projectRoot}",
+          "env": {
+            "CDK_OUTDIR": "cdk.out"
+          }
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production",
+          "{workspaceRoot}/package.json",
+          "{workspaceRoot}/domains/**/package.json",
+          "{workspaceRoot}/domains/**/project.json",
+          "{workspaceRoot}/sites/**/package.json",
+          "{workspaceRoot}/sites/**/project.json"
+        ],
+        "outputs": [
+          "{projectRoot}/cdk.out"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/pipelines": "catalog:",
+    "@launchway/platform-shared": "catalog:",
+    "@platform/config": "workspace:*",
+    "aws-cdk-lib": "catalog:",
+    "constructs": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}
+
+===== platform/pipelines/README.md =====
+# @platform/pipelines
+
+The pipelines: one AWS CodePipeline per deploy unit, all in the devops account. A person
+deploys this app once, with `pnpm account:deploy devops`; after that its own pipeline updates
+it. Settings come from `platform/config/environments.ts`.
+
+This folder holds only this repository's part: `main.ts` passes `config` from
+`@platform/config` to `pipelinesApp()`, `units.test.ts` checks the deploy units, and
+`scripts/install-toolchain.sh` installs Node.js, pnpm and uv in every step, checked against the
+checksums it pins for `.node-version` and `packageManager`. The stacks, the buildspecs and the
+commands are Launchway's, in `@launchway/pipelines`.
+
+Everything about it is in [`docs/launchway/pipelines.md`](../../docs/launchway/pipelines.md).
+
+===== platform/pipelines/scripts/install-toolchain.sh =====
+#!/usr/bin/env bash
+# Installs the toolchain of a pipeline build in CodeBuild (Amazon Linux 2023, aarch64) into
+# /opt/launchway, run from the folder that holds `.node-version`:
+#
+#   bash install-toolchain.sh all    # Node.js, pnpm and uv: the Build action, from the repository root
+#   bash install-toolchain.sh node   # Node.js only: the deploy actions, from the build output
+#
+# Then: export PATH="/opt/launchway/bin:/opt/launchway/node/bin:$PATH"
+#
+# Every download is checked against a checksum pinned below before it is unpacked, and nothing
+# is installed if one differs:
+#
+# - Node.js: the exact version in `.node-version` (the same file GitHub Actions' setup-node
+#   reads), with its SHA256 from NODE_SHA256.
+# - pnpm: the exact version in the root package.json `packageManager`, from the npm registry: the
+#   `pnpm` package and its native Linux arm64 binary (`@pnpm/exe.linux-arm64`), each with its
+#   SHA512 from PNPM_SHA512 and PNPM_EXE_SHA512. The binary is placed over the package's bin
+#   files, which is what pnpm's own install script does on Linux. If `packageManager` carries a
+#   `+sha512.<hex>` hash, it must equal PNPM_SHA512.
+# - uv: the pinned UV_VERSION, with its SHA256. Python itself comes from uv, at the version in
+#   `.python-version` (`uv python install`, in the buildspec).
+#
+# To update Node.js or pnpm: change `.node-version` or `packageManager`, and add the new version's
+# line to the tables below (a test fails until the tables have the versions those files name).
+#   Node.js: https://nodejs.org/dist/v<version>/SHASUMS256.txt, node-v<version>-linux-arm64.tar.gz
+#   pnpm:    the `dist.integrity` (base64 SHA512) of https://registry.npmjs.org/pnpm/<version> and of
+#            https://registry.npmjs.org/@pnpm%2Fexe.linux-arm64/<version>, as hex:
+#            echo '<base64>' | base64 -d | od -An -tx1 | tr -d ' \n'
+#   uv:      https://github.com/astral-sh/uv/releases/download/<version>/uv-aarch64-unknown-linux-gnu.tar.gz.sha256
+# Pick a release at least 3 days old, like every other dependency.
+set -euo pipefail
+
+declare -A NODE_SHA256=(
+  [26.15.1]=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5
+)
+declare -A PNPM_SHA512=(
+  [12.30.1]=d097715d3b7b03933428fe0674dbcebd8feba73d08a05d9e0280138846b4aefecf56d8bf809fca0cd7e7362f28e16cb5fdd5fcd9effd5b44269da9895d4ac7a9
+)
+declare -A PNPM_EXE_SHA512=(
+  [12.30.1]=dd28802b2e83e3e16cee3cb7c4d21d2f56edd4083d0c3f0ae45181844579a2e3195c9f1705c04476a66b772a70a14debe7c9bf9ddf6acbda5191a3309daa5e46
+)
+UV_VERSION="0.14.0"
+UV_SHA256_LINUX_ARM64="8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+
+PREFIX="/opt/launchway"
+what="${1:-all}"
+
+fail() {
+  echo "install-toolchain: $*" >&2
+  exit 1
+}
+
+case "$what" in all | node) ;; *) fail "usage: install-toolchain.sh [all|node]" ;; esac
+[ "$(uname -s)/$(uname -m)" = "Linux/aarch64" ] ||
+  fail "only Linux aarch64 is pinned here (CodeBuild ARM); this is $(uname -s)/$(uname -m)."
+[ -f .node-version ] || fail "no .node-version in $(pwd)."
+
+node_version="$(tr -d ' \r\n' <.node-version)"
+node_version="${node_version#v}"
+[[ "$node_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+  fail ".node-version says \"${node_version}\"; it must name an exact version, such as 26.15.1."
+node_sha256="${NODE_SHA256[$node_version]:-}"
+[ -n "$node_sha256" ] ||
+  fail ".node-version says ${node_version}, which has no pinned SHA256 here. Add it to NODE_SHA256 in this script."
+
+work_dir="$(mktemp -d)"
+trap 'rm -rf "$work_dir"' EXIT
+
+# Downloads a URL into the work folder and checks its checksum (sha256 or sha512); prints the
+# file path.
+fetch() {
+  local url="$1" algorithm="$2" expected="$3" file actual
+  file="${work_dir}/$(basename "$url")"
+  curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+    --output "$file" "$url"
+  actual="$("${algorithm}sum" "$file" | cut -d ' ' -f 1)"
+  if [ "$actual" != "$expected" ]; then
+    echo "install-toolchain: ${algorithm} mismatch for ${url}" >&2
+    echo "  expected ${expected}" >&2
+    echo "  actual   ${actual}" >&2
+    fail "the download is not the pinned release. Nothing more was installed."
+  fi
+  echo "$file"
+}
+
+mkdir -p "${PREFIX}/bin" "${PREFIX}/node"
+
+node_archive="$(fetch "https://nodejs.org/dist/v${node_version}/node-v${node_version}-linux-arm64.tar.gz" sha256 "$node_sha256")"
+tar -xzf "$node_archive" -C "${PREFIX}/node" --strip-components 1
+export PATH="${PREFIX}/bin:${PREFIX}/node/bin:${PATH}"
+echo "install-toolchain: Node.js $(node --version)"
+
+if [ "$what" = "all" ]; then
+  # `pnpm@<version>`, optionally followed by `+<algorithm>.<hex>` (Corepack's format).
+  manager="$(node -p 'require("./package.json").packageManager ?? ""')"
+  [[ "$manager" == pnpm@* ]] ||
+    fail "the root package.json packageManager is \"${manager}\", not pnpm@<version>."
+  pnpm_version="${manager#pnpm@}"
+  manager_hash=""
+  if [[ "$pnpm_version" == *+* ]]; then
+    manager_hash="${pnpm_version#*+}"
+    pnpm_version="${pnpm_version%%+*}"
+  fi
+  [[ "$pnpm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    fail "the root package.json packageManager is \"${manager}\": its version must be exact, such as pnpm@12.30.1."
+  pnpm_sha512="${PNPM_SHA512[$pnpm_version]:-}"
+  pnpm_exe_sha512="${PNPM_EXE_SHA512[$pnpm_version]:-}"
+  [ -n "$pnpm_sha512" ] && [ -n "$pnpm_exe_sha512" ] ||
+    fail "packageManager names pnpm ${pnpm_version}, which has no pinned SHA512 here. Add it to PNPM_SHA512 and PNPM_EXE_SHA512 in this script."
+  case "$manager_hash" in
+    "") ;;
+    sha512.*)
+      [ "${manager_hash#sha512.}" = "$pnpm_sha512" ] ||
+        fail "packageManager's sha512 for pnpm ${pnpm_version} differs from PNPM_SHA512 here; one of them is wrong."
+      ;;
+    *) echo "install-toolchain: packageManager's ${manager_hash%%.*} hash is not compared; PNPM_SHA512 is." ;;
+  esac
+
+  pnpm_archive="$(fetch "https://registry.npmjs.org/pnpm/-/pnpm-${pnpm_version}.tgz" sha512 "$pnpm_sha512")"
+  pnpm_exe_archive="$(fetch "https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-${pnpm_version}.tgz" sha512 "$pnpm_exe_sha512")"
+  mkdir -p "${PREFIX}/pnpm" "${work_dir}/pnpm-exe"
+  tar -xzf "$pnpm_archive" -C "${PREFIX}/pnpm" --strip-components 1
+  tar -xzf "$pnpm_exe_archive" -C "${work_dir}/pnpm-exe" --strip-components 1
+  for bin in pnpm pn pnpx pnx; do
+    install -m 0755 "${work_dir}/pnpm-exe/pnpm" "${PREFIX}/pnpm/${bin}"
+    ln -sf "${PREFIX}/pnpm/${bin}" "${PREFIX}/bin/${bin}"
+  done
+  echo "install-toolchain: pnpm $(pnpm --version)"
+
+  uv_archive="$(fetch "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-aarch64-unknown-linux-gnu.tar.gz" sha256 "$UV_SHA256_LINUX_ARM64")"
+  tar -xzf "$uv_archive" -C "${PREFIX}/bin" --strip-components 1
+  echo "install-toolchain: $(uv --version)"
+fi
+
+===== platform/pipelines/scripts/install-toolchain.test.ts =====
+// install-toolchain.sh belongs to this repository: its checksums follow the repository's
+// .node-version and packageManager. The pipelines' Build action runs it from here.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { findRepoRoot } from "@platform/config";
+import { describe, expect, it } from "vitest";
+
+const root = findRepoRoot(import.meta.dirname);
+
+describe("install-toolchain.sh", () => {
+  const script = readFileSync(path.join(import.meta.dirname, "install-toolchain.sh"), "utf8");
+
+  /** A `declare -A NAME=( [version]=hex … )` table of the script, by version. */
+  function table(name: string): Map<string, string> {
+    const block = new RegExp(`^declare -A ${name}=\\(\\n([\\s\\S]*?)^\\)$`, "m").exec(script)?.[1];
+    if (block === undefined) throw new Error(`no table ${name} in install-toolchain.sh`);
+    return new Map(
+      [...block.matchAll(/^\s*\[([^\]]+)\]=(\S+)$/gm)].map((m) => [m[1] as string, m[2] as string]),
+    );
+  }
+
+  it(".node-version names an exact Node.js version, the same one GitHub Actions installs", () => {
+    const wanted = readFileSync(path.join(root, ".node-version"), "utf8").trim();
+    expect(wanted).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("pins a SHA256 for the Node.js version in .node-version", () => {
+    const wanted = readFileSync(path.join(root, ".node-version"), "utf8").trim().replace(/^v/, "");
+    const pinned = table("NODE_SHA256");
+    expect(
+      pinned.get(wanted),
+      `.node-version says ${wanted}: add its SHA256 to NODE_SHA256 in install-toolchain.sh (the script says where to find it).`,
+    ).toMatch(/^[0-9a-f]{64}$/);
+    for (const [version, sha] of pinned) {
+      expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(sha).toMatch(/^[0-9a-f]{64}$/);
+    }
+  });
+
+  it("pins both pnpm SHA512s for the version in the root packageManager", () => {
+    const manager = (
+      JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+        packageManager: string;
+      }
+    ).packageManager;
+    const match = /^pnpm@(\d+\.\d+\.\d+)(?:\+(\w+)\.([0-9a-f]+))?$/.exec(manager);
+    expect(match, `packageManager is "${manager}"`).not.toBeNull();
+    const version = match?.[1] as string;
+    const message = `packageManager names pnpm ${version}: add it to PNPM_SHA512 and PNPM_EXE_SHA512 in install-toolchain.sh (the script says where to find them).`;
+    expect(table("PNPM_SHA512").get(version), message).toMatch(/^[0-9a-f]{128}$/);
+    expect(table("PNPM_EXE_SHA512").get(version), message).toMatch(/^[0-9a-f]{128}$/);
+    if (match?.[2] === "sha512") expect(match[3]).toBe(table("PNPM_SHA512").get(version));
+  });
+
+  it("checks every download before unpacking it, and pins uv", () => {
+    expect(script).toMatch(/^UV_SHA256_LINUX_ARM64="[0-9a-f]{64}"$/m);
+    const fetches = script.match(/\$\(fetch "https:\/\/[^"]+" sha(256|512) "\$\w+"\)/g) ?? [];
+    expect(fetches).toHaveLength(4);
+    // No installer that resolves versions or checks nothing: npm, Corepack, curl | sh.
+    expect(script).not.toMatch(/npm install|corepack|\| *(ba)?sh/);
+  });
+
+  it("reads the pnpm version before a `+<algorithm>.<hex>` hash in packageManager", () => {
+    expect(script).toMatch(/^ {4}pnpm_version="\$\{pnpm_version%%\+\*\}"$/m);
+    expect(script).not.toMatch(/\$\{manager%%\+\*\}/);
+  });
+});
+
+===== platform/pipelines/tsconfig.json =====
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "out-tsc",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": ["main.ts", "*.test.ts", "scripts/**/*.ts", "vitest.config.ts"],
+  "references": [
+    {
+      "path": "../config"
+    }
+  ]
+}
+
+===== platform/pipelines/units.test.ts =====
+// This repository's deploy units. Their names are the names of real pipelines in the devops
+// account: renaming one replaces its pipeline.
+import { findDeployUnits } from "@launchway/platform-shared";
+import { findRepoRoot } from "@platform/config";
+import { describe, expect, it } from "vitest";
+
+const REPO_ROOT = findRepoRoot(import.meta.dirname);
+
+describe("this repository's deploy units", () => {
+  it("include this app, platform-pipelines, at platform/pipelines", () => {
+    expect(findDeployUnits(REPO_ROOT).find((unit) => unit.kind === "pipelines")).toEqual({
+      name: "platform-pipelines",
+      root: "platform/pipelines",
+      kind: "pipelines",
+    });
+  });
+
+  it("never include the account setup, which a person deploys", () => {
+    const units = findDeployUnits(REPO_ROOT);
+    expect(units.some((unit) => unit.root.startsWith("platform/accounts"))).toBe(false);
+  });
+});
+
+===== platform/pipelines/vitest.config.ts =====
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["*.test.ts", "scripts/**/*.test.ts"],
+    // Synthesizing every pipeline takes a few seconds.
+    testTimeout: 120_000,
+  },
+});
+
+===== pnpm-workspace.yaml =====
+packages:
+  - libs/ts/*
+  - domains/*/libs/*
+  - domains/*/infra
+  - domains/*/projects/*/*
+  - platform/*
+  - sites/*
+  - tools/*
+
+# Every version lives here. package.json files use "catalog:".
+catalogMode: strict
+catalog:
+  # Launchway's packages, all at the same version. Raise them only with `pnpm launchway update`,
+  # which also applies each version's changes to this repository's own files.
+  "@launchway/accounts": 1.2.3
+  "@launchway/cdk-patterns": 1.2.3
+  "@launchway/common": 1.2.3
+  "@launchway/config": 1.2.3
+  "@launchway/flags": 1.2.3
+  "@launchway/knowledge": 1.2.3
+  "@launchway/nx": 1.2.3
+  "@launchway/pipelines": 1.2.3
+  "@launchway/platform-shared": 1.2.3
+  "@launchway/release": 1.2.3
+  "@launchway/repo-checks": 1.2.3
+  # Feature flags: @launchway/flags reads AppConfig through the AppConfig Data API.
+  "@aws-sdk/client-appconfigdata": 3.1194.0
+  # pnpm release:status and the deploy workflow start and read pipelines (@launchway/release).
+  "@aws-sdk/client-codepipeline": 3.1194.0
+  "@aws-sdk/client-dynamodb": 3.1194.0
+  # EventBridge enhanced custom event bus (API endpoint eventsv2, IAM action events:PutEvents).
+  "@aws-sdk/client-eventbridgev2": 3.1194.0
+  "@aws-sdk/lib-dynamodb": 3.1194.0
+  "@biomejs/biome": 2.6.11
+  "@modelcontextprotocol/sdk": 1.32.3
+  "@nx/devkit": 24.1.1
+  "@nx/js": 24.1.1
+  "@nx/vitest": 24.1.1
+  "@nxlv/python": 23.6.0
+  "@types/aws-lambda": 8.10.165
+  "@types/node": 26.6.12
+  # TypeScript 7 provides the `tsc` binary; TypeScript 6 provides the
+  # programmatic API that Nx and Vite import (https://nx.dev/docs/kb/typescript-7).
+  "@typescript/native": npm:typescript@7.1.2
+  # JSON Schema validation in Lambda handlers (orders-api validates bodies and events).
+  ajv: 8.20.0
+  ajv-formats: 3.0.1
+  # The CDK CLI (`pnpm exec cdk`), used by `pnpm account:bootstrap` and `pnpm account:deploy`.
+  # Its versions (2.1xxx) are separate from aws-cdk-lib's.
+  aws-cdk: 2.1151.0
+  aws-cdk-lib: 2.279.0
+  aws-sdk-client-mock: 4.1.0
+  cdk-nag: 3.1.0
+  constructs: 10.8.1
+  esbuild: 0.28.2
+  json-schema-to-typescript: 16.0.0
+  lefthook: 2.3.3
+  nx: 24.1.1
+  pyright: 1.1.414
+  typescript: npm:@typescript/typescript6@6.0.2
+  vite: 8.4.4
+  vitest: 5.1.2
+  yaml: 2.9.1
+  zod: 4.6.7
+
+# Supply chain
+saveExact: true
+minimumReleaseAge: 4320 # minutes: 3 days
+minimumReleaseAgeStrict: true
+# Launchway's own packages are released in lockstep and used right away.
+minimumReleaseAgeExclude:
+  - "@launchway/*"
+  - create-launchway
+strictDepBuilds: true
+# Install and build scripts run only for packages listed here with `true`.
+# Every other package with a script fails the install until it is reviewed.
+allowBuilds:
+  nx: false # postinstall only updates the Nx Cloud client; Nx Cloud is not used
+  lefthook: false # postinstall only installs git hooks; the root `prepare` script does that explicitly
+  esbuild: false # postinstall only checks the platform binary, which comes from an optional dependency
+
+===== pyproject.toml =====
+# uv workspace root. It is not a package itself: it holds the shared
+# tool configuration and the development tools every Python project uses.
+[tool.uv]
+required-version = ">=0.13"
+# Supply chain: ignore package versions published in the last 3 days.
+exclude-newer = "3 days"
+
+[tool.uv.workspace]
+# Listed one by one: uv rejects a glob that matches a folder without pyproject.toml.
+members = []
+
+[dependency-groups]
+dev = [
+  # Generates the pydantic models of event contracts (domains/*/libs/contracts).
+  "datamodel-code-generator==0.114.0",
+  "pytest==9.2.0",
+  "ruff==0.17.8",
+]
+
+[tool.ruff]
+target-version = "py315"
+line-length = 100
+extend-exclude = ["node_modules", "cdk.out"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # isort
+  "UP",  # pyupgrade
+  "B",   # flake8-bugbear
+  "SIM", # flake8-simplify
+  "RUF", # ruff-specific rules
+]
+
+[tool.ruff.lint.isort]
+known-first-party = []
+
+[tool.pyright]
+pythonVersion = "3.15"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+exclude = ["**/node_modules", "**/.venv", "**/__pycache__", "**/cdk.out"]
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "-ra", "--strict-markers"]
+
+===== README.md =====
+# acme-platform
+
+A monorepo for deploying TypeScript and Python projects to AWS, created with
+[Launchway](docs/launchway/README.md). Code is grouped by business **domain** (`domains/`); each
+domain holds **projects**, each with an app (TypeScript or Python) and its infrastructure (CDK).
+Every project is deployed on its own by an AWS CodePipeline in the devops account, through the
+environments `staging` → `prod`.
+
+- `platform/config/environments.ts`: the accounts, the region, the address ranges and the cost
+  switches. The only place they are set.
+- `AGENTS.md`: how this repository is built and the commands, for people and coding agents.
+- `docs/launchway/`: Launchway's design and decisions; `docs/decisions/`: this repository's.
+
+## Before you start
+
+Node.js (`.node-version`), pnpm (corepack or `npm i -g pnpm`), [uv](https://docs.astral.sh/uv/),
+the AWS CLI and [gitleaks](https://github.com/gitleaks/gitleaks) (the pre-commit hook runs it).
+Then:
+
+```bash
+pnpm install
+uv sync --locked
+bash node_modules/@launchway/repo-checks/scripts/install-oasdiff.sh   # once: the OpenAPI checker
+pnpm check      # lint, types, tests, CloudFormation synthesis with cdk-nag, repository checks
+```
+
+## First steps
+
+Deploying the accounts is for a person, from a laptop (agents never do it). The commands check
+the account, the AWS profile and that the working tree is a clean `main` equal to
+`origin/main`, show what they will create and its fixed monthly cost, and ask first. Everything
+about them is in [`docs/launchway/accounts.md`](docs/launchway/accounts.md).
+
+1. **Push this repository** to GitHub as `acme/acme-platform`, on `main`, then **protect `main`**:
+   changes only through pull requests approved by a code owner, no force push, no deletion.
+   Without it CODEOWNERS is only advisory, and any push to main starts the pipelines.
+
+   ```bash
+   gh api --method POST repos/acme/acme-platform/rulesets --input - <<'EOF'
+   {
+     "name": "main",
+     "target": "branch",
+     "enforcement": "active",
+     "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}],
+     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+     "rules": [
+       {"type": "deletion"},
+       {"type": "non_fast_forward"},
+       {"type": "pull_request", "parameters": {
+         "required_approving_review_count": 1,
+         "require_code_owner_review": true,
+         "dismiss_stale_reviews_on_push": false,
+         "require_last_push_approval": false,
+         "required_review_thread_resolution": false
+       }}
+     ]
+   }
+   EOF
+   ```
+
+2. **Fill in the account IDs** still marked as placeholders in
+   `platform/config/environments.ts` (prod), in a pull request. Pipelines stop before
+   an account that is still a placeholder.
+3. **Sign in** to each account with IAM Identity Center: `aws sso login --profile <profile>`.
+   The commands find each account's profile in `~/.aws/config` (and remember a choice in
+   `.launchway/profiles.local.json`, which git ignores).
+4. **The devops account**, which holds every pipeline:
+
+   ```bash
+   pnpm account:bootstrap devops
+   pnpm account:deploy devops     # the account setup, then the pipelines app
+   ```
+
+   Before you confirm the pipelines deploy, approve the GitHub connection in the console
+   (Developer Tools > Settings > Connections > `platform-github`), and install the AWS
+   Connector for GitHub app on `acme`. Confirm the alerts email sent to the
+   devops address.
+5. **Each environment, in order** (staging, prod):
+
+   ```bash
+   pnpm account:bootstrap <environment>
+   pnpm account:deploy <environment>
+   ```
+
+   Confirm the alerts email, then set `accountSetupVersion: 1` for that environment in
+   `platform/config/environments.ts` in a pull request: pipelines stop before an environment
+   that needs an approval until it is set.
+6. **Merge to `main`.** The `deploy` workflow starts the pipelines of what changed.
+   `pnpm release:status` shows how far a commit has got; a person approves the last
+   environment with `pnpm release:approve`.
+
+## Adding a domain and a project
+
+```bash
+pnpm new domain billing
+pnpm new project billing invoice-api --kind api --lang python
+pnpm new event billing InvoiceIssued --producer invoice-api
+pnpm new project billing invoice-mailer --kind worker --lang ts --event InvoiceIssued
+pnpm knowledge   # refresh docs/catalog/, then commit it with the rest
+pnpm check
+```
+
+Each project gets its own pipeline. `--dry-run` shows what a generator would write; `pnpm new
+<generator> --help` lists its options.
+
+## Updating Launchway
+
+`pnpm launchway update` raises the `@launchway/*` packages to a newer version and applies its
+changes to this repository's own files. Review them in a pull request.
+
+===== renovate.json =====
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependency updates for pnpm (package.json and pnpm-workspace.yaml catalogs), uv (pyproject.toml and uv.lock) and GitHub Actions.",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    "helpers:pinGitHubActionDigests",
+    "group:allNonMajor",
+    "schedule:weekly"
+  ],
+  "timezone": "UTC",
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "vulnerabilityAlerts": {
+    "labels": ["security"]
+  },
+  "packageRules": [
+    {
+      "description": "Major updates get their own pull request, labeled for review.",
+      "matchUpdateTypes": ["major"],
+      "labels": ["dependencies", "major"]
+    },
+    {
+      "description": "Node.js (.node-version) and pnpm (packageManager) are installed in the pipelines with checksums pinned in platform/pipelines/scripts/install-toolchain.sh. Their updates get a pull request of their own, outside the non-major group, which fails CI until the new versions' checksums are added there (the script says where to find them).",
+      "matchManagers": ["nodenv"],
+      "labels": ["dependencies", "toolchain-checksums"],
+      "groupName": "toolchain (add checksums)"
+    },
+    {
+      "description": "pnpm in packageManager: same group as the rule above.",
+      "matchDepNames": ["pnpm"],
+      "matchDepTypes": ["packageManager"],
+      "labels": ["dependencies", "toolchain-checksums"],
+      "groupName": "toolchain (add checksums)"
+    },
+    {
+      "description": "Launchway's packages move only through `pnpm launchway update`, which also applies each version's changes to this repository's own files.",
+      "matchPackageNames": ["@launchway/**"],
+      "enabled": false
+    }
+  ]
+}
+
+===== sites/.gitkeep =====
+
+===== tools/.gitkeep =====
+
+===== tsconfig.base.json =====
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": true,
+    "emitDeclarationOnly": true,
+    "erasableSyntaxOnly": true,
+    "isolatedModules": true,
+    "lib": ["es2024"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "noEmitOnError": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "rewriteRelativeImportExtensions": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "es2024",
+    "types": [],
+    "verbatimModuleSyntax": true
+  }
+}
+
+===== tsconfig.json =====
+{
+  "extends": "./tsconfig.base.json",
+  "compileOnSave": false,
+  "files": [],
+  "references": [
+    {
+      "path": "./platform/config"
+    },
+    {
+      "path": "./platform/accounts"
+    },
+    {
+      "path": "./platform/pipelines"
+    }
+  ]
+}

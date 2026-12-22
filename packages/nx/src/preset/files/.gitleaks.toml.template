@@ -1,0 +1,16 @@
+# gitleaks configuration, used by the pre-commit hook (lefthook.yml) and by the
+# secret-scan job in .github/workflows/pr-checks.yml.
+#
+# It uses gitleaks' default rules unchanged. Allowlist nothing except obviously fake test
+# fixtures, by exact path, with a comment saying why. Never allowlist a real secret: rotate it.
+# Changes to this file need the platform owners' review (.github/CODEOWNERS).
+
+title = "Launchway gitleaks config"
+
+[extend]
+useDefault = true
+
+# Example, for when a fake fixture is needed (keep it commented out until then):
+# [[allowlists]]
+# description = "Fake credentials used only by tests"
+# paths = ['''^tools/checks/test-fixtures/fake-secrets\.txt$''']

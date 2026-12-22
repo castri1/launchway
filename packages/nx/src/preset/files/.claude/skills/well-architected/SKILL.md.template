@@ -1,0 +1,100 @@
+---
+name: well-architected
+description: Reviews a Launchway project or a pending change against the six AWS Well-Architected pillars the way this repository does it - pattern secure defaults, cdk-nag results and suppressions, the knowledge catalog, the cost rules and each project's "Well-Architected notes". Use for "/well-architected <project>", before a project's first prod release, when a project's architecture changes, or when asked to check a change for security, reliability or cost concerns.
+---
+
+# /well-architected
+
+Reviews one project (`/well-architected orders-api`) or, with no argument, the current change
+(the projects its changed files belong to). Read-only: never deploy, never change AWS, never turn
+on a cost switch. The output is a report; fixes are proposed, not applied, unless the person asks.
+
+## 1. Scope
+
+- **Project:** call `describe_project` on the `launchway` MCP server. If its tools are not
+  loaded (for example in a subagent), read `docs/catalog/catalog.json`. Run
+  `pnpm synth <nx.infra>` first (the catalog's `projects[x].nx.infra`, such as
+  `pnpm synth orders-api-infra`), then `pnpm knowledge --check`. If the check fails, say the
+  catalog is stale and ask before running `pnpm knowledge` (it rewrites `docs/catalog/`).
+- **Change:** list changed files (`git diff --name-only main...` plus uncommitted ones) and call
+  `who_owns` on each to find the projects, libraries and domains touched. A change to
+  the `@launchway/*` versions (`pnpm launchway update`) or to `platform/config` affects every
+  project: say so.
+
+## 2. Evidence (read it; don't guess)
+
+| Source | What to look at |
+|---|---|
+| Catalog (`describe_project`, `find_event`) | Routes with `auth` and `bodyValidated`; stores with `accessedBy`, `deletionProtection`, `pointInTimeRecovery`; subscriptions and their dead-letter queues; functions (`architecture`, `inVpc`, `memoryMb`, `timeoutSeconds`, triggers); `alarms`; `suppressions` with `declaredAt`; event edges; `warnings` |
+| `infra/src/*.ts` | Which `@launchway/cdk-patterns` it uses. Plain CDK in place of a pattern loses that pattern's defaults: check each one by hand |
+| `node_modules/@launchway/cdk-patterns/src/` | The secure defaults themselves: `api.ts` (IAM auth, validation, logs, throttling, CORS, WAF), `function.ts` (ARM64, JSON logs, one-month retention, tracing off by default), `queue-worker.ts` and `events.ts` (DLQ, retries, DLQ alarm), `checks.ts` (`SecureDefaults`: prod deletion protection, PITR, retain) |
+| `<project>/infra/cdk.out/` after `pnpm synth <nx.infra>` | Synth fails on any cdk-nag error, so a passing synth means no open errors. cdk-nag warnings are in `cdk.out/validation-report.json` (`pluginReports`); `aws:cdk:warning` entries in `<stack>.metadata.json` are CDK's own warnings. Accepted findings are the catalog's `suppressions` |
+| `app/` | Error handling, retries and idempotency, what is logged (no personal data), how secrets are read (Secrets Manager only) |
+| `README.md` "Well-Architected notes" | Are the claims still true? Does the change make one false or close a listed gap? |
+| `platform/config/environments.ts`, design.md section 5 "What costs money" | Cost switches (NAT, WAF, CloudTrail, …) and what each costs |
+| `docs/decisions/`, `docs/launchway/decisions/`, `docs/launchway/design.md` sections 2, 5 and 7, and the README's "on purpose" notes | Decisions that already accepted a trade-off: don't re-raise them as findings |
+
+## 3. Depth from the AWS plugin
+
+Only when the person asks for the framework's best-practice IDs, run
+`aws-core:aws-well-architected-review` in quick mode (say "quick review"), with its working
+directory set to a scratch folder outside the repository: it writes report and ledger files.
+Otherwise skip it and say so in the report. **The
+repository's decisions win** where the plugin's advice differs, for example: REST APIs (not HTTP
+APIs), S3 + CloudFront sites (not Amplify), the shared `platform` bus, IAM auth by default,
+AWS-managed keys (no customer-managed KMS keys), NAT `none`, WAF and other paid security modules
+off unless approved. List such differences under "Disagreements", to raise in a pull request;
+never "fix" them.
+
+## 4. What to check, per pillar
+
+- **Operational excellence:** deployed only by pipelines; every async path has a DLQ alarm, and
+  alarms have someone to notify; APIs and functions have error alarms or a stated reason not to;
+  JSON logs with limited retention; tests cover the handlers and the stack.
+- **Security:** every route `AWS_IAM` (or public with a written reason); request bodies
+  validated; CORS only `allowedOrigins`; permissions only from `grant…` (look for hand-written
+  `PolicyStatement`s and `*` resources); data encrypted; no secrets outside Secrets Manager; no
+  personal data in logs; every suppression's reason is specific and still true.
+- **Reliability:** retries and a DLQ on every async hop; consumers idempotent (events can arrive
+  twice); no dual write without an outbox (store, then publish); prod tables have deletion
+  protection and PITR; timeouts consistent (queue visibility ≥ 6 × function timeout; an API handler's timeout below
+  API Gateway's 29-second integration timeout); changes
+  safe in any deploy order (design.md section 6).
+- **Performance efficiency:** ARM64; memory and timeout sized to the work; DynamoDB access by
+  key (no `Scan` on hot paths); batch sizes; VPC only when needed.
+- **Cost optimization:** on-demand billing; nothing with a fixed monthly cost added without
+  explicit human approval (state the cost and say the switch lives in
+  `platform/config/environments.ts`, approved by the platform owners through `CODEOWNERS`);
+  alarms count ($0.10 a month each after the first 10); log retention; no NAT dependency.
+- **Sustainability:** ARM, scale to zero, limited retention, nothing idle or over-provisioned.
+
+## 5. Report
+
+Every finding has evidence as `path:line` (for template facts, cite
+`docs/catalog/catalog.json:<line>` plus the infra line that creates it). Trade-off and Fix are
+only for `attention` and `risk` findings. Keep it short: findings, not a tutorial.
+
+```markdown
+## Well-Architected review: <project or change>
+
+Scope: <projects>. Evidence: catalog, <files read>, synth <passed | failed: …>.
+
+| Pillar | Status | Top item |
+|---|---|---|
+| Operational excellence | ok / attention / risk | … |
+(one row per pillar)
+
+### <Pillar>
+- **[risk | attention | ok]** <finding>. Evidence: `path:line`. Trade-off: favours <pillar> over
+  <pillar>. Fix: <specific change, pattern or command>. Cost: none | about $X a month, needs
+  explicit approval.
+
+### Prioritized fixes
+1. <highest risk first; mark the ones that need human approval>
+
+### Disagreements with repository decisions
+- <plugin advice that the repository decided against, to raise in a pull request>
+
+### README notes to update
+- <claims in the project's "Well-Architected notes" that are now wrong or missing>
+```

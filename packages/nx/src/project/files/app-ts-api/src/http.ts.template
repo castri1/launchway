@@ -1,0 +1,28 @@
+import { corsHeaders } from "@launchway/common";
+import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
+
+/** A JSON response for API Gateway's Lambda proxy integration. */
+export function json(statusCode: number, body: unknown): APIGatewayProxyResult {
+  return {
+    statusCode,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  };
+}
+
+type Handler = (event: APIGatewayProxyEvent) => Promise<APIGatewayProxyResult>;
+
+/**
+ * Adds the CORS headers to every response of a handler, for the request's origin when the
+ * environment allows it (`ALLOWED_ORIGINS`, set by ProjectApi). Preflight and API Gateway's own
+ * errors are answered by API Gateway.
+ */
+export function withCors(handler: Handler): Handler {
+  return async (event) => {
+    const response = await handler(event);
+    const origin = Object.entries(event.headers ?? {}).find(
+      ([name]) => name.toLowerCase() === "origin",
+    )?.[1];
+    return { ...response, headers: { ...response.headers, ...corsHeaders(origin) } };
+  };
+}

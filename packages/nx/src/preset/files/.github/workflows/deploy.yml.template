@@ -1,0 +1,138 @@
+# Starts the pipelines of the deploy units a merge to main affects, pinned to the merged commit
+# (design.md section 6, "Deciding what to deploy"). The logic is in @launchway/release
+# (`launchway-release ci`).
+#
+# - The job always runs the workflow's own commit (`github.sha`, the head of main): its
+#   dependencies, its tools and this file. A manual run's `sha` and `base` inputs are data only,
+#   checked by a plain shell step (40 hex characters, on main) before anything is installed or
+#   run, then passed to the tools as arguments. Code from another commit never runs with the
+#   devops role: the pipelines build that commit in CodeBuild, not here.
+# - Nothing deploys here: GitHub assumes a role in the devops account that may only start and
+#   read pipelines. That role trusts only refs/heads/main of this repository, so the job has no
+#   GitHub `environment:` (it would change the token's subject).
+# - While platform/config holds placeholder accounts, every run succeeds without starting anything.
+# - Every third-party action is pinned to a full commit SHA; Renovate keeps the pins current.
+
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full SHA of a commit on main to deploy (empty: the latest commit on main)"
+        required: false
+        type: string
+      base:
+        description: "Start only the units changed since this commit (empty: every unit)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  # OIDC token for the devops role.
+  id-token: write
+  # To find the last successful deploy run (the last commit whose pipelines were started).
+  actions: read
+
+# One deploy at a time, and never cancel one that is starting pipelines. A run waiting here is
+# replaced by a newer one; the newer one compares with the last successful run, so no change is skipped.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The start step waits at most 60 minutes in all (the devops role's session is one hour).
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Never `inputs.sha`: only reviewed code on main runs in this job.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          # Full history: Nx compares commits, and the inputs are checked against origin/main.
+          fetch-depth: 0
+
+      # Before any install or tool: the inputs are untrusted text, so they reach the shell only
+      # through the environment and are checked here, by this file's own code.
+      - name: Check the commits to deploy
+        id: commits
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_BASE: ${{ inputs.base }}
+        run: |
+          set -euo pipefail
+          is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          on_main() { git merge-base --is-ancestor "$1" refs/remotes/origin/main; }
+          head="$WORKFLOW_SHA"
+          base=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$INPUT_SHA" ]; then
+              is_sha "$INPUT_SHA" || { echo "::error::The sha input must be a full commit SHA (40 lowercase hex characters)."; exit 1; }
+              head="$INPUT_SHA"
+            fi
+            if [ -n "$INPUT_BASE" ]; then
+              is_sha "$INPUT_BASE" || { echo "::error::The base input must be empty or a full commit SHA (40 lowercase hex characters)."; exit 1; }
+              base="$INPUT_BASE"
+            fi
+          fi
+          on_main "$head" || { echo "::error::$head is not a commit on main. Only commits on main are deployed."; exit 1; }
+          if [ -n "$base" ]; then
+            on_main "$base" || { echo "::error::The base $base is not a commit on main."; exit 1; }
+          fi
+          echo "head=$head" >>"$GITHUB_OUTPUT"
+          echo "base=$base" >>"$GITHUB_OUTPUT"
+
+      # pnpm's version comes from the "packageManager" field of package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      # uv exports each Python project's dependencies when uv.lock changes.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Same uv as the pipelines (UV_VERSION in platform/pipelines/scripts/install-toolchain.sh).
+          version: "0.14.0"
+          enable-cache: true
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Work out which pipelines to start
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ steps.commits.outputs.head }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ steps.commits.outputs.base }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          pnpm exec launchway-release ci plan
+          --event "$EVENT_NAME" --head "$HEAD_SHA" --before "$BEFORE" --base "$BASE"
+          --out "$RUNNER_TEMP/release-plan.json"
+
+      - name: Sign in to the devops account (OIDC)
+        if: steps.plan.outputs.deploy == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ steps.plan.outputs.role-arn }}
+          aws-region: ${{ steps.plan.outputs.region }}
+          role-session-name: deploy-${{ github.run_id }}
+
+      - name: Start the pipelines
+        if: steps.plan.outputs.deploy == 'true'
+        # Every wait fits in the role's one-hour session: the pipelines app, runs its update ended,
+        # and each domain's infra before that domain's projects (at most 30 of those minutes).
+        run: >-
+          pnpm exec launchway-release ci start --plan "$RUNNER_TEMP/release-plan.json"
+          --timeout-minutes 60 --domain-timeout-minutes 30

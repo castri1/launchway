@@ -1,0 +1,80 @@
+packages:
+  - libs/ts/*
+  - domains/*/libs/*
+  - domains/*/infra
+  - domains/*/projects/*/*
+  - platform/*
+  - sites/*
+  - tools/*
+
+# Every version lives here. package.json files use "catalog:".
+catalogMode: strict
+catalog:
+  # Launchway's packages, all at the same version. Raise them only with `pnpm launchway update`,
+  # which also applies each version's changes to this repository's own files.
+  "@launchway/accounts": {{version}}
+  "@launchway/cdk-patterns": {{version}}
+  "@launchway/common": {{version}}
+  "@launchway/config": {{version}}
+  "@launchway/flags": {{version}}
+  "@launchway/knowledge": {{version}}
+  "@launchway/nx": {{version}}
+  "@launchway/pipelines": {{version}}
+  "@launchway/platform-shared": {{version}}
+  "@launchway/release": {{version}}
+  "@launchway/repo-checks": {{version}}
+  # Feature flags: @launchway/flags reads AppConfig through the AppConfig Data API.
+  "@aws-sdk/client-appconfigdata": 3.1194.0
+  # pnpm release:status and the deploy workflow start and read pipelines (@launchway/release).
+  "@aws-sdk/client-codepipeline": 3.1194.0
+  "@aws-sdk/client-dynamodb": 3.1194.0
+  # EventBridge enhanced custom event bus (API endpoint eventsv2, IAM action events:PutEvents).
+  "@aws-sdk/client-eventbridgev2": 3.1194.0
+  "@aws-sdk/lib-dynamodb": 3.1194.0
+  "@biomejs/biome": 2.6.11
+  "@modelcontextprotocol/sdk": 1.32.3
+  "@nx/devkit": 24.1.1
+  "@nx/js": 24.1.1
+  "@nx/vitest": 24.1.1
+  "@nxlv/python": 23.6.0
+  "@types/aws-lambda": 8.10.165
+  "@types/node": 26.6.12
+  # TypeScript 7 provides the `tsc` binary; TypeScript 6 provides the
+  # programmatic API that Nx and Vite import (https://nx.dev/docs/kb/typescript-7).
+  "@typescript/native": npm:typescript@7.1.2
+  # JSON Schema validation in Lambda handlers (orders-api validates bodies and events).
+  ajv: 8.20.0
+  ajv-formats: 3.0.1
+  # The CDK CLI (`pnpm exec cdk`), used by `pnpm account:bootstrap` and `pnpm account:deploy`.
+  # Its versions (2.1xxx) are separate from aws-cdk-lib's.
+  aws-cdk: 2.1151.0
+  aws-cdk-lib: 2.279.0
+  aws-sdk-client-mock: 4.1.0
+  cdk-nag: 3.1.0
+  constructs: 10.8.1
+  esbuild: 0.28.2
+  json-schema-to-typescript: 16.0.0
+  lefthook: 2.3.3
+  nx: 24.1.1
+  pyright: 1.1.414
+  typescript: npm:@typescript/typescript6@6.0.2
+  vite: 8.4.4
+  vitest: 5.1.2
+  yaml: 2.9.1
+  zod: 4.6.7
+
+# Supply chain
+saveExact: true
+minimumReleaseAge: 4320 # minutes: 3 days
+minimumReleaseAgeStrict: true
+# Launchway's own packages are released in lockstep and used right away.
+minimumReleaseAgeExclude:
+  - "@launchway/*"
+  - create-launchway
+strictDepBuilds: true
+# Install and build scripts run only for packages listed here with `true`.
+# Every other package with a script fails the install until it is reviewed.
+allowBuilds:
+  nx: false # postinstall only updates the Nx Cloud client; Nx Cloud is not used
+  lefthook: false # postinstall only installs git hooks; the root `prepare` script does that explicitly
+  esbuild: false # postinstall only checks the platform binary, which comes from an optional dependency

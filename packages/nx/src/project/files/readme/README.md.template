@@ -1,0 +1,85 @@
+# <%= project %>
+
+<% if (userDescription) { -%>
+<%- userDescription %>
+
+<% } -%>
+<% if (kind === "api") { -%>
+A REST API of the `<%= domain %>` domain, mounted at `/<%= basePath %>` on the account's API
+address. Every call is signed with SigV4 (IAM authorization).
+
+- `app/` (<%= langName %>): <% if (lang === "ts") { %>handlers in `src/`, one export per Lambda function in `src/index.ts`<% } else { %>handlers in `src/<%= pythonModule %>/handler.py`, one function per route<% } %>.
+  `openapi.yaml` is the API's contract: add each route there too. A request body's schema goes
+  in `components.schemas`, written out in full, and the infra passes it to API Gateway with
+  `openApiSchema("<Name>")`; the handler validates the body again.
+- `infra/src/stack.ts`: one `ProjectFunction` per route and the `ProjectApi`. Grant each
+  function exactly what it calls, with the resources' `grant…` methods.
+
+It starts with `GET /health`, which answers `{"status": "ok"}`. Keep it or replace it before the
+first merge: once merged, removing a route is a breaking change that `pnpm check:contracts`
+rejects.
+<% } else { -%>
+A worker of the `<%= domain %>` domain: subscribes to `<%= event.name %>` (from
+`<%= event.source %>`, contract in `domains/<%= event.domain %>/libs/contracts`) on the shared
+`platform` bus and processes each event from its queue.
+
+- `app/` (<%= langName %>): <% if (lang === "ts") { %>`src/index.ts`<% } else { %>`src/<%= pythonModule %>/handler.py`<% } %> processes SQS batches and reports only the
+  failed messages, so only those are retried. Each event is validated against the contract, and
+  its source and detail-type are checked against the generated constants. The work for one event
+  goes in `handle<% if (lang === "ts") { %><%= event.name %><% } else { %>_<%= eventSnake %><% } %>`; it must be idempotent.
+- `infra/src/stack.ts`: a `QueueWorker` (queue, function, dead-letter queue, alarms) and an
+  `EventSubscription` that delivers `<%= event.name %>` to the queue.
+<% } -%>
+
+Routes, functions, queues, subscriptions and suppressed checks: `describe_project <%= project %>`
+on the `launchway` MCP server, or `docs/catalog/catalog.json` (`pnpm knowledge`).
+
+```bash
+pnpm test <%= project %>              # app tests
+pnpm test <%= infraProject %>        # stack tests
+pnpm synth <%= infraProject %>       # templates and cdk-nag, into infra/cdk.out/
+```
+
+## Well-Architected notes
+
+Questions for <% if (kind === "api") { %>an API<% } else { %>a worker<% } %> project, answered for the generated starting point: update them as
+the project grows. Review with `/well-architected <%= project %>` before its first prod release.
+
+<% if (kind === "api") { -%>
+- **Operational excellence:** deployed only by its pipeline. JSON logs kept one month; API
+  Gateway logs errors only. Alarms on the API's 5XX responses and on each function's errors
+  notify the account's alerts topic. Handlers time out after 10 seconds, under API Gateway's 29.
+  *To decide:* tracing is off (it costs per trace).
+- **Security:** IAM authorization on every route; a public route needs a written reason. Is
+  every request body validated against a schema from `openapi.yaml`, by API Gateway and again in
+  the handler? Does each function's role have only the actions it calls? CORS allows only the
+  environment's `allowedOrigins`. Logs carry IDs, never customer data.
+- **Reliability:** are writes safe to retry (an idempotency key, conditional writes)? Does prod
+  data have deletion protection and backups (the patterns turn them on for prod)?
+- **Performance efficiency:** ARM64 Lambdas, 256 MB. Stage throttling at 50 requests per
+  second (burst 100) by default: is that right for this API's callers?
+- **Cost optimization:** usage-only API Gateway and Lambda, no fixed-cost resources. Two alarms
+  (the API's 5XX and the function's errors), plus one per added function: free within the
+  account's first ten, $0.10 a month each after.
+- **Sustainability:** serverless and scaled to zero when idle; logs expire after a month.
+<% } else { -%>
+- **Operational excellence:** deployed only by its pipeline. JSON logs kept one month. Both
+  dead-letter queues (the subscription's and the queue's) and the function's errors have an
+  alarm that notifies the account's alerts topic. *To decide:* tracing is off (it costs per
+  trace).
+- **Security:** the function's role can only consume its queue and write its logs; grant
+  anything more with `grant…` methods. The subscription's role can only send to the queue and
+  its dead-letter queue. Queues use SQS-managed encryption. Invalid events are logged by field
+  name, without their values.
+- **Reliability:** the subscription retries for up to an hour, then sends the event to its
+  dead-letter queue; the queue retries a message three times before its own dead-letter queue. A
+  replaced subscription starts from the events the bus still keeps (24 hours), so events can
+  arrive twice: is the handling idempotent (keyed on the event's ID)?
+- **Performance efficiency:** ARM64, batches of 10, partial batch failures. Does the work need
+  a VPC (`inVpc: true`)? Only for something private, such as a database.
+- **Cost optimization:** usage-only SQS, EventBridge and Lambda, no fixed-cost resources. Three
+  alarms (two dead-letter queues and the function's errors): free within the account's first
+  ten, $0.10 a month each after.
+- **Sustainability:** scales to zero when idle; logs expire after a month, dead-letter messages
+  after 14 days.
+<% } -%>

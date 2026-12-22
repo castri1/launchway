@@ -1,0 +1,79 @@
+{
+  "name": "@launchway/config",
+  "version": "0.0.0",
+  "description": "The types and checks of a Launchway repository's config (accounts, environments, pipelines), defineConfig(), and finding a repository's root and config from the current folder.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/castri1/launchway.git",
+    "directory": "packages/config"
+  },
+  "homepage": "https://github.com/castri1/launchway/tree/main/packages/config#readme",
+  "bugs": {
+    "url": "https://github.com/castri1/launchway/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!**/*.test.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "nx": {
+    "tags": [
+      "scope:launchway",
+      "type:lib"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "build": {
+        "command": "rm -rf dist && tsc -p tsconfig.build.json && node ../../dev/copy-assets.ts",
+        "options": {
+          "cwd": "{projectRoot}"
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{workspaceRoot}/dev/copy-assets.ts"
+        ],
+        "outputs": [
+          "{projectRoot}/dist"
+        ]
+      }
+    }
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

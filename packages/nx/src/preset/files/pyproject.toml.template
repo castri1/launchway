@@ -1,0 +1,48 @@
+# uv workspace root. It is not a package itself: it holds the shared
+# tool configuration and the development tools every Python project uses.
+[tool.uv]
+required-version = ">=0.13"
+# Supply chain: ignore package versions published in the last 3 days.
+exclude-newer = "3 days"
+
+[tool.uv.workspace]
+# Listed one by one: uv rejects a glob that matches a folder without pyproject.toml.
+members = []
+
+[dependency-groups]
+dev = [
+  # Generates the pydantic models of event contracts (domains/*/libs/contracts).
+  "datamodel-code-generator==0.114.0",
+  "pytest==9.2.0",
+  "ruff==0.17.8",
+]
+
+[tool.ruff]
+target-version = "py315"
+line-length = 100
+extend-exclude = ["node_modules", "cdk.out"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # isort
+  "UP",  # pyupgrade
+  "B",   # flake8-bugbear
+  "SIM", # flake8-simplify
+  "RUF", # ruff-specific rules
+]
+
+[tool.ruff.lint.isort]
+known-first-party = []
+
+[tool.pyright]
+pythonVersion = "3.15"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+exclude = ["**/node_modules", "**/.venv", "**/__pycache__", "**/cdk.out"]
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "-ra", "--strict-markers"]

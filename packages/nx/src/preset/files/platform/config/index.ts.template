@@ -1,0 +1,10 @@
+// This repository's config: its values (environments.ts), checked by defineConfig() from
+// @launchway/config. Projects and the platform apps import `config` from here and pass it to the
+// Launchway packages; commands load it with loadRepoConfig().
+import { defineConfig } from "@launchway/config";
+import { devops, environments, pipelines } from "./environments.ts";
+
+export const config = defineConfig({ devops, environments, pipelines });
+
+export * from "@launchway/config";
+export { devops, environments, pipelines };

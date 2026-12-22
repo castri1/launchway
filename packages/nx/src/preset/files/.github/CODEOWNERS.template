@@ -1,0 +1,54 @@
+# CODEOWNERS: who must approve changes to which paths.
+#
+# The platform owners own every path below. GitHub ignores owners without write access:
+# give each of them write access to the repository, and replace a person with a team (for
+# example @acme/platform-owners) once the team exists.
+#
+# Syntax: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+# The last matching pattern wins, and patterns are case-sensitive.
+
+# Platform: account setup, environments and cost switches, pipelines.
+/platform/                          {{owners}}
+/platform/config/environments.ts    {{owners}}
+
+# CI, this file, and the security checks. The package manager settings (pnpm-workspace.yaml,
+# .npmrc, pyproject.toml, uv.toml) decide where dependencies are downloaded from.
+/.github/                           {{owners}}
+/lefthook.yml                       {{owners}}
+/.gitleaks.toml                     {{owners}}
+/renovate.json                      {{owners}}
+/pnpm-workspace.yaml                {{owners}}
+/.npmrc                            {{owners}}
+/uv.toml                            {{owners}}
+/package.json                       {{owners}}
+/nx.json                            {{owners}}
+/pyproject.toml                     {{owners}}
+/biome.json                         {{owners}}
+/tsconfig.base.json                 {{owners}}
+/.node-version                      {{owners}}
+/.python-version                    {{owners}}
+/.gitleaksignore                    {{owners}}
+/.oasdiff*                          {{owners}}
+/tools/                             {{owners}}
+
+# Agent instructions and agent permissions.
+/AGENTS.md                          {{owners}}
+/CLAUDE.md                          {{owners}}
+/.claude/                           {{owners}}
+
+# Anything named like IAM, WAF or network, anywhere in the repository.
+*iam*                               {{owners}}
+*Iam*                               {{owners}}
+*IAM*                               {{owners}}
+*waf*                               {{owners}}
+*Waf*                               {{owners}}
+*WAF*                               {{owners}}
+*network*                           {{owners}}
+*Network*                           {{owners}}
+*vpc*                               {{owners}}
+*Vpc*                               {{owners}}
+*VPC*                               {{owners}}
+
+# Domain contracts are owned by their domain (design.md section 6). Add one line per domain
+# once its team exists, for example:
+# /domains/orders/libs/contracts/   @acme/orders-owners

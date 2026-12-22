@@ -1,0 +1,8 @@
+// The CDK app of the <%= domain %> domain's shared resources: one stack per environment
+// (<%= domain %>-infra-<environment>). `pnpm synth <%= infraProject %>` runs it and writes the
+// templates to cdk.out/.
+import { launchwayDomainApp } from "@launchway/cdk-patterns";
+import { config } from "@platform/config";
+import { build } from "./src/stack.ts";
+
+launchwayDomainApp({ config, domain: "<%= domain %>", build }).app.synth();

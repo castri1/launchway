@@ -1,0 +1,4 @@
+# oasdiff configuration for `pnpm check:contracts`. Deliberately empty: the check passes this
+# file with --config so that an `.oasdiff.*` file elsewhere in the repository (which oasdiff
+# would otherwise read from the working directory) cannot change or switch off the check.
+{}

@@ -1,0 +1,67 @@
+// install-toolchain.sh belongs to this repository: its checksums follow the repository's
+// .node-version and packageManager. The pipelines' Build action runs it from here.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { findRepoRoot } from "@platform/config";
+import { describe, expect, it } from "vitest";
+
+const root = findRepoRoot(import.meta.dirname);
+
+describe("install-toolchain.sh", () => {
+  const script = readFileSync(path.join(import.meta.dirname, "install-toolchain.sh"), "utf8");
+
+  /** A `declare -A NAME=( [version]=hex … )` table of the script, by version. */
+  function table(name: string): Map<string, string> {
+    const block = new RegExp(`^declare -A ${name}=\\(\\n([\\s\\S]*?)^\\)$`, "m").exec(script)?.[1];
+    if (block === undefined) throw new Error(`no table ${name} in install-toolchain.sh`);
+    return new Map(
+      [...block.matchAll(/^\s*\[([^\]]+)\]=(\S+)$/gm)].map((m) => [m[1] as string, m[2] as string]),
+    );
+  }
+
+  it(".node-version names an exact Node.js version, the same one GitHub Actions installs", () => {
+    const wanted = readFileSync(path.join(root, ".node-version"), "utf8").trim();
+    expect(wanted).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("pins a SHA256 for the Node.js version in .node-version", () => {
+    const wanted = readFileSync(path.join(root, ".node-version"), "utf8").trim().replace(/^v/, "");
+    const pinned = table("NODE_SHA256");
+    expect(
+      pinned.get(wanted),
+      `.node-version says ${wanted}: add its SHA256 to NODE_SHA256 in install-toolchain.sh (the script says where to find it).`,
+    ).toMatch(/^[0-9a-f]{64}$/);
+    for (const [version, sha] of pinned) {
+      expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(sha).toMatch(/^[0-9a-f]{64}$/);
+    }
+  });
+
+  it("pins both pnpm SHA512s for the version in the root packageManager", () => {
+    const manager = (
+      JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+        packageManager: string;
+      }
+    ).packageManager;
+    const match = /^pnpm@(\d+\.\d+\.\d+)(?:\+(\w+)\.([0-9a-f]+))?$/.exec(manager);
+    expect(match, `packageManager is "${manager}"`).not.toBeNull();
+    const version = match?.[1] as string;
+    const message = `packageManager names pnpm ${version}: add it to PNPM_SHA512 and PNPM_EXE_SHA512 in install-toolchain.sh (the script says where to find them).`;
+    expect(table("PNPM_SHA512").get(version), message).toMatch(/^[0-9a-f]{128}$/);
+    expect(table("PNPM_EXE_SHA512").get(version), message).toMatch(/^[0-9a-f]{128}$/);
+    if (match?.[2] === "sha512") expect(match[3]).toBe(table("PNPM_SHA512").get(version));
+  });
+
+  it("checks every download before unpacking it, and pins uv", () => {
+    expect(script).toMatch(/^UV_SHA256_LINUX_ARM64="[0-9a-f]{64}"$/m);
+    const fetches = script.match(/\$\(fetch "https:\/\/[^"]+" sha(256|512) "\$\w+"\)/g) ?? [];
+    expect(fetches).toHaveLength(4);
+    // No installer that resolves versions or checks nothing: npm, Corepack, curl | sh.
+    expect(script).not.toMatch(/npm install|corepack|\| *(ba)?sh/);
+  });
+
+  it("reads the pnpm version before a `+<algorithm>.<hex>` hash in packageManager", () => {
+    expect(script).toMatch(/^ {4}pnpm_version="\$\{pnpm_version%%\+\*\}"$/m);
+    expect(script).not.toMatch(/\$\{manager%%\+\*\}/);
+  });
+});

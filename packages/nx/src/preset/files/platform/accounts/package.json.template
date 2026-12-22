@@ -1,0 +1,50 @@
+{
+  "name": "@platform/accounts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Account setup (CDK): security baseline, budget, network, event bus, alerts, API domain, frontend bucket, optional security modules and the devops account. Deployed from a laptop by a person.",
+  "type": "module",
+  "nx": {
+    "name": "platform-accounts",
+    "tags": [
+      "scope:platform",
+      "type:project"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "synth": {
+        "command": "rm -rf cdk.out && node main.ts",
+        "options": {
+          "cwd": "{projectRoot}",
+          "env": {
+            "CDK_OUTDIR": "cdk.out"
+          }
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production"
+        ],
+        "outputs": [
+          "{projectRoot}/cdk.out"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/accounts": "catalog:",
+    "@platform/config": "workspace:*",
+    "aws-cdk-lib": "catalog:",
+    "constructs": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

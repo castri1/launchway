@@ -1,0 +1,7 @@
+// The account setup app: every account's stacks (platform-<part>-<account>), or one account's
+// with `-c account=<name>` or LAUNCHWAY_ACCOUNT=<name>. `pnpm synth platform-accounts` writes
+// every account to cdk.out/. Deploying is for a person: `pnpm account:deploy <account>`.
+import { accountsApp } from "@launchway/accounts";
+import { config } from "@platform/config";
+
+accountsApp({ config }).app.synth();

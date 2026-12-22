@@ -1,0 +1,14 @@
+# Launchway
+
+This repository was created with [Launchway](https://www.npmjs.com/package/create-launchway). Its
+documentation, copied with the version this repository was created with:
+
+| Document | What it covers |
+|---|---|
+| [design.md](design.md) | The whole design: layout, tooling, accounts, network, entry points, events, SQL, security, costs, pipelines, patterns, agents |
+| [accounts.md](accounts.md) | The account setup (`platform/accounts`): its stacks, the parameters it publishes, `pnpm account:bootstrap` and `pnpm account:deploy` |
+| [pipelines.md](pipelines.md) | The pipelines (`platform/pipelines`): deploy units, stages, approvals, roles, compute, cost |
+| [decisions/](decisions/README.md) | Launchway's decision records |
+
+Don't edit these files: `pnpm launchway update` refreshes them. This repository's own decisions
+go in [`../decisions/`](../decisions/README.md).

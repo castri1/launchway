@@ -1,0 +1,31 @@
+{
+  "name": "@<%= domain %>/<%= project %>",
+  "version": "0.0.0",
+  "private": true,
+  "description": "<%= project %> app: REST API handlers.",
+  "type": "module",
+  "nx": {
+    "name": "<%= project %>",
+    "tags": [
+      "domain:<%= domain %>",
+      "type:project"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/common": "<%= commonSpecifier %>"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "catalog:",
+    "vitest": "catalog:"
+  }
+}

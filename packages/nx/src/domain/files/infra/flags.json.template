@@ -1,0 +1,4 @@
+{
+  "$schema": "<%= flagsSchemaPath %>",
+  "flags": {}
+}

@@ -1,0 +1,209 @@
+# AGENTS.md
+
+Instructions for any coding agent working in this repository. Read this first, then the
+`AGENTS.md` of the domain or project you are changing, if it has one. Launchway's design,
+which this repository follows, is in [`docs/launchway/design.md`](docs/launchway/design.md);
+this file links to it rather than repeating it.
+
+## What this repository is
+
+This repository was created with **Launchway** (`npx create-launchway`): a monorepo for
+deploying TypeScript and Python projects to AWS. Code is grouped by business **domain**; each
+domain holds several **projects**. A project's app is TypeScript or Python, and its
+infrastructure is always TypeScript CDK. Each project is deployed on its own by an AWS
+CodePipeline in a separate devops account, through the ordered list of environments in
+`platform/config/environments.ts`. Launchway itself (the CDK patterns, the account setup, the
+pipelines, the generators and the checks) is installed from npm as the `@launchway/*`
+packages; `pnpm launchway update` brings in a newer version.
+
+## Layout
+
+```
+domains/<domain>/
+  infra/                  optional CDK for resources the whole domain shares
+  libs/                   code shared inside the domain
+  libs/contracts/         event and API contracts (the only thing other domains may import)
+  projects/<project>/
+    app/                  TypeScript or Python
+    infra/                CDK (TypeScript)
+    migrations/           only if the project owns an SQL schema
+libs/ts/, libs/py/        code shared by every domain
+sites/<site>/             one folder per site: address, login, menu, frontends
+platform/
+  config/environments.ts  the only list of accounts and stages (index.ts: `config`, checked)
+  accounts/               account setup app (main.ts), deployed from a laptop by a person
+  pipelines/              pipelines app (main.ts): one CodePipeline per deploy unit, in devops
+tools/                    this repository's own tools, if any
+docs/decisions/           this repository's decision records
+docs/launchway/           Launchway's design and decisions, copied from Launchway: read, don't edit
+node_modules/@launchway/  Launchway's packages, installed from npm (their sources are in src/)
+```
+
+Launchway's packages never import this repository's code or values: `platform/config`'s
+`config` is passed to them (`launchwayApp({ config, … })`, `accountsApp({ config })`,
+`pipelinesApp({ config, … })`), and their commands find the repository from the current
+folder. See [`docs/launchway/decisions/0005-packages.md`](docs/launchway/decisions/0005-packages.md).
+
+Where shared code goes: one project, a folder in its `app/`; several projects of one domain,
+`domains/<domain>/libs/`; several domains, `libs/`. See design.md section 3.
+
+## Commands
+
+Run everything from the repository root.
+
+| Command | What it does |
+|---|---|
+| `pnpm check` | Lockfile check, format check, then lint, typecheck, tests and synth for everything, then the five repository checks below. Run it before you finish. |
+| `pnpm check:boundaries` | The dependency rules below, on the Nx graph (TypeScript and Python) |
+| `pnpm check:lockfiles` | Where dependencies come from: every package in `pnpm-lock.yaml` from the npm registry with an integrity hash (and no `.npmrc` or `pnpm-workspace.yaml` setting pointing pnpm at another registry), every package in `uv.lock` from PyPI with hashed files or a folder of the repository, `link:` only to workspace packages, and no workspace package named like a published package (`@launchway/*`, a catalog entry, a package in the lockfile) |
+| `pnpm check:contracts [--base <ref>]` | Breaking changes to OpenAPI documents and event schemas, compared with the merge-base with `main` |
+| `pnpm check:templates` | In generated CloudFormation (`cdk.out/`): no IAM users or access keys, no two APIs with the same base path, and every stack built with `launchwayApp()` so `cdk-nag` ran; run after `pnpm synth` |
+| `pnpm knowledge --check` | The committed knowledge catalog (`docs/catalog/`) still matches the code |
+| `pnpm new domain <d>`, `pnpm new project <d> <name> --kind api\|worker --lang ts\|python [--event [<domain>/]<Event>]`, `pnpm new event <d> <Event> [--producer <project>]` | Generators: create a domain, a project (with its pipeline) or an event contract that passes `pnpm check` after `pnpm knowledge`. Use them instead of copying files. `--dry-run` lists the changes; options are in `node_modules/@launchway/nx/dist/*/schema.json`. A project adds CloudWatch alarms (see the cost line it prints) |
+| `pnpm launchway update` | Brings in a newer Launchway: raises the `@launchway/*` versions and applies their changes to this repository's own files. Review the result in a pull request |
+| `pnpm lint` | Biome (TypeScript, JSON) and Ruff (Python) |
+| `pnpm typecheck` | `tsc` and Pyright |
+| `pnpm test [project]` | Vitest and pytest; `pnpm lint` and `pnpm typecheck` also take a project name |
+| `pnpm format` | Rewrites files with Biome and Ruff formatting |
+| `pnpm account:bootstrap <account>`, `pnpm account:deploy <account>` | For a person only, from a laptop: agents never run them (hard rule 1). See `docs/launchway/accounts.md` |
+| `pnpm release:status [<sha>] [--json] [--profile <name>]` | How far a commit has got in every pipeline, ending with the environment every pipeline started for it has reached, so you know where a feature flag can be turned on. Read-only, devops account only: agents may run it |
+| `pnpm release:approve [<sha>] [--env <name>] [--reject <reason>]` | For a person only: shows the prepared CloudFormation changes of every pipeline waiting for approval at that commit, asks, then approves or rejects them. Agents never run it to approve or reject: a person does, in their own terminal |
+| `pnpm release:compute [--days <n>] [--json] [--profile <name>]` | Each pipeline step's compute, run count, duration and estimated cost, with suggestions to change a project's compute when the numbers justify it. Read-only, devops account only: agents may run it |
+| `pnpm release:affected --base <sha> [--head <sha>] [--json]` | The deploy units whose pipelines a change starts (what `.github/workflows/deploy.yml` uses). No AWS calls |
+| `pnpm synth [project]` | Generates CloudFormation into the infra project's `cdk.out/` (both environments; `LAUNCHWAY_ENVIRONMENT=<env>` for one) and runs `cdk-nag`: errors fail it. No AWS calls. Infra projects are named `<project>-infra` |
+| `pnpm knowledge` | Runs `pnpm synth`, then regenerates `docs/catalog/catalog.json` and its README from the code. Run it after changing routes, events, infra or `CODEOWNERS`, and commit the result |
+
+A task is done when `pnpm check` passes. If a check fails, read its message: the repository's
+checks explain how to fix what they report.
+
+## Dependency rules
+
+- A project may use its own domain's libraries, the global ones in `libs/` and Launchway's
+  libraries (`@launchway/*`).
+- A domain library may use global libraries and Launchway's libraries.
+- Launchway's tools (`@launchway/nx`, `knowledge`, `repo-checks`, `release`,
+  `create-launchway`) are run as bins, never depended on, and only platform projects may use
+  `@launchway/accounts` and `@launchway/pipelines`. Its other libraries are open to all.
+- **Projects never import other projects. Domains never import other domains.** The one
+  exception is another domain's `domains/<d>/libs/contracts`.
+- Data belongs to a project, or to its domain. Other domains reach it only through APIs or
+  events, never through each other's tables, databases or resources.
+
+`pnpm check:boundaries` enforces these rules for TypeScript and Python (design.md section 3). It
+reads two Nx tags on every project, which must match its folder:
+
+| Folder | Tags |
+|---|---|
+| `libs/ts/*`, `libs/py/*` | `scope:global`, `type:lib` |
+| `domains/<d>/libs/contracts` | `domain:<d>`, `type:contracts` |
+| `domains/<d>/libs/*` | `domain:<d>`, `type:lib` |
+| `domains/<d>/projects/*`, `domains/<d>/infra` | `domain:<d>`, `type:project` |
+| `platform/*` | `scope:platform`, and `type:lib` (importable by anyone) or `type:project` |
+| `sites/*` | `scope:platform`, `type:project` |
+| `tools/*` | `scope:platform`, `type:tool` |
+
+The OpenAPI check uses oasdiff, a pinned binary in `.tools/bin/`. Creating the repository
+installed it, and CI installs it; in a new clone, run
+`bash node_modules/@launchway/repo-checks/scripts/install-oasdiff.sh` once.
+
+## Hard rules
+
+These are not suggestions. If a task seems to need breaking one, stop and ask the person.
+
+1. **Never deploy.** Only pipelines deploy. Do not run `cdk deploy`, `cdk destroy`,
+   `pnpm account:deploy` or `pnpm account:bootstrap`. Account setup is deployed from a laptop
+   by a person. You may propose the change in a pull request.
+2. **Nothing with extra AWS cost without explicit human approval.** This covers anything with a
+   fixed monthly cost (NAT, Aurora, WAF, CloudTrail trails, GuardDuty, Security Hub, Inspector,
+   hosted zones, customer-managed KMS keys, extra alarms, longer event retention…). Say what it
+   costs and wait for a clear yes. Cost switches live in `platform/config/environments.ts`, and
+   `CODEOWNERS` requires the platform owners to approve them. See design.md section 5,
+   "What costs money".
+3. **Never create IAM users or access keys.** People sign in through IAM Identity Center;
+   GitHub uses OIDC; workloads use roles. A CI check rejects templates that create them.
+4. **Never read or write secrets or credentials**: `.env` files, `~/.aws/credentials`, SSO
+   caches, private keys, tokens. Do not print secret values or put them in code, tests, logs,
+   commit messages or pull requests.
+5. **Secrets live only in AWS Secrets Manager.** Code reads them at runtime with the role it
+   was granted. Never hardcode them or pass them through environment files.
+6. **Do not bypass checks.** No `--no-verify`, no disabled lint rules, no skipped tests, and no
+   `cdk-nag` suppression except through `suppress(construct, ruleId, reason)` from
+   `@launchway/cdk-patterns`, with a real reason.
+
+## How we build here
+
+- **The repository's decisions win over general advice**, including advice from the AWS plugin
+  (`aws-core`). For example, sites are S3 + CloudFront, not Amplify; HTTP entry points are API
+  Gateway REST APIs; events go through the shared `platform` bus. If you disagree with a
+  decision, follow it and raise the disagreement in the pull request.
+- **Use the patterns in `@launchway/cdk-patterns` and keep their secure defaults** (design.md
+  section 7; their sources are in `node_modules/@launchway/cdk-patterns/src/`): APIs require authentication unless marked public with a written reason; request
+  bodies are validated; CORS allows only the account's own sites; data is encrypted;
+  permissions come only from `grant…` methods; prod resources get deletion protection and
+  backups; personal data stays out of logs.
+- **Consider the Well-Architected pillars when designing** a change: operational excellence,
+  security, reliability, performance efficiency, cost optimization, sustainability. Say which
+  one a trade-off favours (design.md section 9, "Well-Architected by default").
+- **Database migrations are forward-only and compatible with the code already running**,
+  including other projects that use the schema. Split a breaking change: add the new structure,
+  ship code that uses it, remove the old structure in a later migration (design.md section 5,
+  "SQL databases").
+- **Feature flags** live in `domains/<domain>/infra/flags.json`, one AppConfig application per
+  domain. Turn a flag on or off with a pull request that changes that file, never in the console.
+  Code must work with a flag off and with AppConfig unreachable (design.md section 6, "Feature
+  flags").
+- **Changes that span projects are safe in any order.** Providers add without breaking;
+  consumers adopt later; removals come last; a feature flag turns the feature on. When order
+  matters, use separate pull requests (design.md section 6, "Changes that span several
+  projects").
+- **Events** use `source` = `<domain>.<project>` and `detail-type` = the event name, for example
+  `orders.orders-api` / `OrderCreated`. Their JSON Schema lives in the domain's
+  `libs/contracts`. Breaking changes to event schemas and OpenAPI files fail CI.
+- **Every resource is tagged** with its domain and project.
+- **Decisions are recorded in `docs/decisions/`.** Read the ones that touch your change, and
+  add a record when your change makes a decision of that kind
+  (see [its README](docs/decisions/README.md)). Launchway's own decisions, which this repository
+  follows, are in `docs/launchway/decisions/`.
+
+## Pipeline compute
+
+Each pipeline step runs on the compute in `platform/config` (`pipelines.compute`), unless the
+project's `infra/package.json` sets `launchway.compute.build` or `.deploy`. When a step fails
+and its log shows the process was killed, ran out of memory or disk, or lacked a tool, follow
+the hint the step prints: switch that one project to the next size or to `arm-small` in its
+`package.json`. That is a normal change with no fixed cost; say in the pull request why.
+`pnpm release:compute` (read-only) shows each step's compute, duration and estimated cost, and
+suggests changes. See `docs/launchway/pipelines.md`, "Compute".
+
+## Pull requests
+
+- Keep each pull request to one purpose. Run `pnpm check` before opening it.
+- A pre-commit hook (`lefthook.yml`) runs gitleaks, Biome and Ruff on staged files. If gitleaks
+  flags something, remove the secret; if it was ever real, it must be rotated.
+- Changes to `platform/`, `.github/`, agent instructions, IAM, WAF or
+  network code need the platform owners' review (`.github/CODEOWNERS`).
+
+## Finding your way
+
+The **knowledge catalog** (`docs/catalog/catalog.json`, generated by `pnpm knowledge`) lists every
+domain, project, HTTP route, event (with producers and consumers), table, queue, Lambda function,
+suppressed check and owner, derived only from the code. The **`launchway` MCP server**
+(`.mcp.json`) answers from it: `list_domains`, `describe_project`, `find_event`, `who_owns`,
+`search`. Ask it before reading code to find what you need. Before a project's first prod release
+or an architecture change, run the **`/well-architected <project>`** skill
+(`.claude/skills/well-architected/`).
+
+## Where to find more
+
+| Topic | [`docs/launchway/design.md`](docs/launchway/design.md) |
+|---|---|
+| Decisions in one table | section 2 |
+| Layout, shared code, dependency rules | section 3 |
+| Tooling (pnpm, uv, Nx, Biome, Ruff) | section 4 |
+| Environments, network, entry points, sites, events, SQL | section 5 |
+| Security controls; what costs money | section 5 |
+| Pipelines, security checks, cross-project changes | section 6 |
+| Shared patterns and their secure defaults | section 7 |
+| The `orders` example (`npx create-launchway --example`) | section 8 |
+| Working with agents, AWS plugin, Well-Architected | section 9 |
+| The CLI: `npx create-launchway` (what it asks), `pnpm launchway update` | section 10 |

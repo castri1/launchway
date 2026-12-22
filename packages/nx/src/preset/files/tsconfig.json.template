@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compileOnSave": false,
+  "files": [],
+  "references": [
+    {
+      "path": "./platform/config"
+    },
+    {
+      "path": "./platform/accounts"
+    },
+    {
+      "path": "./platform/pipelines"
+    }
+  ]
+}

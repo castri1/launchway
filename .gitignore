@@ -1,0 +1,34 @@
+# Dependencies and environments
+node_modules/
+.venv/
+
+# Build and tool output
+dist/
+out-tsc/
+cdk.out/
+# platform/accounts: what `pnpm account:deploy` synthesized and deployed
+cdk.deploy/
+coverage/
+*.tsbuildinfo
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Nx
+.nx/cache/
+.nx/workspace-data/
+
+# Local settings and secrets
+.launchway/*.local.*
+.env*
+!.env.example
+
+# Git worktrees of coding agents (Claude Code creates them here)
+.claude/worktrees/
+
+# OS and editors
+.DS_Store
+
+# Pinned tool binaries (node_modules/@launchway/repo-checks/scripts/install-oasdiff.sh)
+.tools/

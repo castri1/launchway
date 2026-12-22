@@ -1,0 +1,56 @@
+{
+  "name": "@<%= domain %>/<%= project %>-infra",
+  "version": "0.0.0",
+  "private": true,
+  "description": "<%= project %> infra (CDK): <% if (kind === "api") { %>REST API and its Lambda functions<% } else { %><%= event.name %> subscription and queue worker<% } %>.",
+  "type": "module",
+  "nx": {
+    "name": "<%= infraProject %>",
+    "tags": [
+      "domain:<%= domain %>",
+      "type:project"
+    ],
+    "implicitDependencies": [
+      "<%= project %>"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "synth": {
+        "command": "rm -rf cdk.out && node main.ts",
+        "options": {
+          "cwd": "{projectRoot}",
+          "env": {
+            "CDK_OUTDIR": "cdk.out"
+          }
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production"<% if (lang === "python") { %>,
+          "{workspaceRoot}/uv.lock"<% } %>
+        ],
+        "outputs": [
+          "{projectRoot}/cdk.out"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/cdk-patterns": "<%= cdkPatternsSpecifier %>",<% if (kind === "worker") { %>
+    "<%= event.contractsPackage %>": "workspace:*",<% } %>
+    "@platform/config": "workspace:*",
+    "aws-cdk-lib": "catalog:",
+    "constructs": "catalog:"<% if (kind === "api") { %>,
+    "yaml": "catalog:"<% } %>
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "launchway": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["node_modules/@launchway/knowledge/dist/bin/launchway-mcp.js"]
+    }
+  }
+}

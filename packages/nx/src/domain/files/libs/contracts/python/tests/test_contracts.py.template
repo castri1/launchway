@@ -1,0 +1,15 @@
+from pathlib import Path
+
+import <%= contractsModule %>.generated
+
+EVENTS = Path(__file__).parents[2] / "events"
+GENERATED = Path(<%= contractsModule %>.generated.__file__).parent
+
+
+def test_every_event_schema_has_a_generated_model() -> None:
+    schemas = {
+        path.name.removesuffix(".schema.json").replace("-", "_")
+        for path in EVENTS.glob("*.schema.json")
+    }
+    models = {path.stem for path in GENERATED.glob("*.py")} - {"__init__"}
+    assert models == schemas, "run `pnpm nx run <%= contractsPackage %>:generate`"

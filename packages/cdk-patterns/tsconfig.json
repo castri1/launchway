@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "out-tsc",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "vitest.config.ts", "vitest.setup.ts"],
+  "references": [
+    {
+      "path": "../common"
+    },
+    {
+      "path": "../config"
+    }
+  ]
+}

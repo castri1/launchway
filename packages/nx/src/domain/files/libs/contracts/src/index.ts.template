@@ -1,0 +1,5 @@
+// Event contracts of the <%= domain %> domain. Everything in ./generated is generated from the JSON
+// Schemas in ../events: add an event with `pnpm new event <%= domain %> <EventName>`, or change a
+// schema and run `pnpm nx run <%= contractsPackage %>:generate`.
+// Each event gives its type, its `source`/`detail-type` on the platform bus, and its schema.
+export {};

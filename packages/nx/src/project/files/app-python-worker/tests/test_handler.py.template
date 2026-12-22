@@ -1,0 +1,79 @@
+import json
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from <%= pythonModule %>.handler import parse_<%= eventSnake %>, process_batch, read_events
+
+<% if (!exampleComplete) { -%>
+# Written by the generator from the schema; it could not satisfy every rule of the schema (a
+# pattern, a format or a reference): make it a valid <%= event.name %>.
+<% } -%>
+#: A valid <%= event.name %> detail.
+DETAIL: dict[str, Any] = <%- examplePython %>
+
+
+def envelope(detail: object, detail_type: str = "<%= event.name %>") -> dict[str, object]:
+    return {
+        "version": "0",
+        "id": "evt-1",
+        "detail-type": detail_type,
+        "source": "<%= event.source %>",
+        "time": "2026-12-01T10:00:01Z",
+        "detail": detail,
+    }
+
+
+def batch(*bodies: str) -> dict[str, Any]:
+    return {"Records": [{"messageId": f"m-{i}", "body": b} for i, b in enumerate(bodies)]}
+
+
+def test_handles_every_message_of_a_batch() -> None:
+    body = json.dumps(envelope(DETAIL))
+    assert process_batch(batch(body, body)) == {"batchItemFailures": []}
+
+
+def test_reports_only_the_failed_messages() -> None:
+    result = process_batch(
+        batch(
+            json.dumps(envelope(DETAIL)),
+            json.dumps(envelope({})),
+            "not json",
+            json.dumps(envelope(DETAIL, "SomethingElse")),
+        )
+    )
+    assert result == {
+        "batchItemFailures": [
+            {"itemIdentifier": "m-1"},
+            {"itemIdentifier": "m-2"},
+            {"itemIdentifier": "m-3"},
+        ]
+    }
+
+
+def test_fails_a_message_holding_an_array_if_any_of_its_events_fails() -> None:
+    body = json.dumps([envelope(DETAIL), envelope({})])
+    assert process_batch(batch(body)) == {"batchItemFailures": [{"itemIdentifier": "m-0"}]}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        json.dumps(envelope(DETAIL)),
+        json.dumps(envelope(json.dumps(DETAIL))),
+        json.dumps(DETAIL),
+        json.dumps([envelope(DETAIL)]),
+    ],
+    ids=["envelope", "detail-as-string", "bare-payload", "array-of-events"],
+)
+def test_reads_the_event_in_every_delivery_shape(body: str) -> None:
+    [message] = read_events(body)
+    parse_<%= eventSnake %>(message)
+
+
+def test_rejects_another_source_and_an_invalid_detail() -> None:
+    with pytest.raises(ValueError, match="expected source"):
+        parse_<%= eventSnake %>({**envelope(DETAIL), "source": "other.project"})
+    with pytest.raises(ValidationError):
+        parse_<%= eventSnake %>(envelope({}))

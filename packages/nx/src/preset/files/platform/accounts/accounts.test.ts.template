@@ -1,0 +1,47 @@
+// This repository's account setup, from its own config. The stacks themselves are tested in
+// Launchway's repository (@launchway/accounts).
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { accountsApp } from "@launchway/accounts";
+import { config } from "@platform/config";
+import { App } from "aws-cdk-lib";
+import { describe, expect, it } from "vitest";
+
+/** Synthesizes every account of this repository and returns the stack IDs. */
+function stackIds(): string[] {
+  const outdir = mkdtempSync(path.join(tmpdir(), "platform-accounts-"));
+  try {
+    const app = new App({ outdir });
+    accountsApp({ config, app });
+    return app.synth().stacks.map((stack) => stack.id);
+  } finally {
+    rmSync(outdir, { recursive: true, force: true });
+  }
+}
+
+describe("this repository's accounts", () => {
+  const ids = stackIds();
+
+  it("give devops its baseline, its alerts and the devops stack", () => {
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "platform-baseline-devops",
+        "platform-alerts-devops",
+        "platform-devops-devops",
+      ]),
+    );
+  });
+
+  it("give every environment its network, bus, API, frontends and change-set role", () => {
+    for (const { name } of config.environments) {
+      expect(ids).toEqual(
+        expect.arrayContaining(
+          ["baseline", "alerts", "network", "events", "api", "frontends", "change-sets"].map(
+            (part) => `platform-${part}-${name}`,
+          ),
+        ),
+      );
+    }
+  });
+});

@@ -1,0 +1,12 @@
+# @platform/accounts
+
+The account setup: one CDK app that creates what every project needs in each AWS account. A
+**person** deploys it from a laptop with `pnpm account:bootstrap <account>` and
+`pnpm account:deploy <account>`; agents and pipelines never deploy it. Settings come from
+`platform/config/environments.ts`.
+
+This folder holds only this repository's part: `main.ts` passes `config` from
+`@platform/config` to `accountsApp()`, and `accounts.test.ts` checks that every account gets
+its stacks. The stacks and the commands are Launchway's, in `@launchway/accounts`.
+
+Everything about it is in [`docs/launchway/accounts.md`](../../docs/launchway/accounts.md).

@@ -1,0 +1,29 @@
+import type { APIGatewayProxyEvent } from "aws-lambda";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getHealth } from "./index.ts";
+
+function request(headers: Record<string, string> = {}): APIGatewayProxyEvent {
+  return { headers, pathParameters: null } as unknown as APIGatewayProxyEvent;
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe("GET /health", () => {
+  it("answers 200 with a JSON body", async () => {
+    const response = await getHealth(request());
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.["content-type"]).toBe("application/json");
+    expect(JSON.parse(response.body)).toEqual({ status: "ok" });
+  });
+
+  it("allows only the environment's origins", async () => {
+    vi.stubEnv("ALLOWED_ORIGINS", "https://app.example.com");
+    const allowed = await getHealth(request({ Origin: "https://app.example.com" }));
+    expect(allowed.headers?.["Access-Control-Allow-Origin"]).toBe("https://app.example.com");
+    const other = await getHealth(request({ Origin: "https://evil.example.com" }));
+    expect(other.headers?.["Access-Control-Allow-Origin"]).toBeUndefined();
+    expect(other.headers?.Vary).toBe("Origin");
+  });
+});

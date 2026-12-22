@@ -1,0 +1,26 @@
+{
+  "name": "@launchway/nx",
+  "version": "0.0.0",
+  "generators": {
+    "domain": {
+      "factory": "./dist/domain/generator",
+      "schema": "./dist/domain/schema.json",
+      "description": "A new business domain: its agent guide, its event contracts (TypeScript and Python) and its shared infra (feature flags)."
+    },
+    "project": {
+      "factory": "./dist/project/generator",
+      "schema": "./dist/project/schema.json",
+      "description": "A new project in a domain: an api or a worker, in TypeScript or Python, with its CDK infra, tests and pipeline."
+    },
+    "event": {
+      "factory": "./dist/event/generator",
+      "schema": "./dist/event/schema.json",
+      "description": "A new event in a domain's contracts: its JSON Schema and the generated TypeScript and Python types."
+    },
+    "preset": {
+      "factory": "./dist/preset/generator",
+      "schema": "./dist/preset/schema.json",
+      "description": "A whole new Launchway repository from create-launchway's answers (--answers=<file>): root files, platform config and apps, agent setup, Launchway's docs, and optionally the orders example. Refuses a folder that already holds a repository."
+    }
+  }
+}

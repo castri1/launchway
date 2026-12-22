@@ -1,0 +1,104 @@
+"""SQS batch handler: processes each <%= event.name %> event the queue receives.
+
+The `<%= subscriptionName %>` subscription on the platform bus delivers <%= event.name %> to the
+QueueWorker queue (infra/src/stack.ts). Only the failed messages are reported, so only they are
+retried; after three attempts a message moves to the dead-letter queue, which has an alarm.
+Events can arrive more than once, so handling must be idempotent.
+"""
+
+import json
+import logging
+from typing import Any
+
+from pydantic import ValidationError
+
+from <%= event.contractsModule %> import (
+    <%= event.constant %>_DETAIL_TYPE,
+    <%= event.constant %>_SOURCE,
+    <%= event.name %>,
+)
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+
+def handle(event: dict[str, Any], _context: object) -> dict[str, list[dict[str, str]]]:
+    """Lambda entry point (`<%= pythonModule %>.handler.handle`)."""
+    return process_batch(event)
+
+
+def process_batch(event: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
+    """Processes every record and reports only the failed ones, so only those are retried.
+
+    A record (one SQS message) may hold several events. Every event is processed even if an
+    earlier one fails, and the message is reported as failed if any of them failed.
+    """
+    failures: list[dict[str, str]] = []
+    for record in event.get("Records", []):
+        message_id = record["messageId"]
+        try:
+            messages = read_events(record["body"])
+        except ValueError:
+            logger.exception("message is not JSON", extra={"messageId": message_id})
+            failures.append({"itemIdentifier": message_id})
+            continue
+        results = [process_event(message, message_id) for message in messages]
+        if not all(results):
+            failures.append({"itemIdentifier": message_id})
+    return {"batchItemFailures": failures}
+
+
+def process_event(message: object, message_id: str) -> bool:
+    """Handles one event. Returns False if it failed."""
+    try:
+        handle_<%= eventSnake %>(parse_<%= eventSnake %>(message), message_id)
+    except ValidationError as error:
+        # Field locations only: the input may hold customer data.
+        problems = [".".join(map(str, e["loc"])) for e in error.errors(include_input=False)]
+        logger.error(
+            "invalid <%= event.name %>", extra={"messageId": message_id, "fields": problems}
+        )
+        return False
+    except Exception:
+        logger.exception("event failed", extra={"messageId": message_id})
+        return False
+    return True
+
+
+def read_events(body: str) -> list[object]:
+    """The events in an SQS message body: one event, or a JSON array of events.
+
+    Raises ValueError if the body is not JSON.
+    """
+    message = json.loads(body)
+    return message if isinstance(message, list) else [message]
+
+
+def parse_<%= eventSnake %>(message: object) -> <%= event.name %>:
+    """Reads <%= event.name %> from one delivered event: its envelope, or a bare detail.
+
+    The contract's models are strict and read JSON (`model_validate_json`), so they accept what
+    the schema accepts and nothing more.
+    """
+    if isinstance(message, dict) and "detail" in message:
+        detail_type = message.get("detail-type")
+        if detail_type is not None and detail_type != <%= event.constant %>_DETAIL_TYPE:
+            raise ValueError(f"expected {<%= event.constant %>_DETAIL_TYPE}, got {detail_type}")
+        source = message.get("source")
+        if source is not None and source != <%= event.constant %>_SOURCE:
+            raise ValueError(f"expected source {<%= event.constant %>_SOURCE}, got {source}")
+        detail = message["detail"]
+    else:
+        detail = message
+    return <%= event.name %>.model_validate_json(
+        detail if isinstance(detail, str) else json.dumps(detail)
+    )
+
+
+def handle_<%= eventSnake %>(_event: <%= event.name %>, message_id: str) -> None:
+    """The work for one event. It must be idempotent: the same event can arrive more than once.
+
+    Grant the function what it needs in infra/src/stack.ts, with the resources' grant… methods.
+    Log IDs only, never customer data.
+    """
+    logger.info("<%= event.name %> handled", extra={"messageId": message_id})

@@ -1,0 +1,13 @@
+# @platform/pipelines
+
+The pipelines: one AWS CodePipeline per deploy unit, all in the devops account. A person
+deploys this app once, with `pnpm account:deploy devops`; after that its own pipeline updates
+it. Settings come from `platform/config/environments.ts`.
+
+This folder holds only this repository's part: `main.ts` passes `config` from
+`@platform/config` to `pipelinesApp()`, `units.test.ts` checks the deploy units, and
+`scripts/install-toolchain.sh` installs Node.js, pnpm and uv in every step, checked against the
+checksums it pins for `.node-version` and `packageManager`. The stacks, the buildspecs and the
+commands are Launchway's, in `@launchway/pipelines`.
+
+Everything about it is in [`docs/launchway/pipelines.md`](../../docs/launchway/pipelines.md).

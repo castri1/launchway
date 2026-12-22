@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { eventOf, findStale } from "./generate.ts";
+
+describe("generated contract types", () => {
+  it("match the schemas in events/ (run `pnpm nx run <%= contractsPackage %>:generate` if not)", async () => {
+    expect(await findStale()).toEqual([]);
+  });
+});
+
+describe("eventOf", () => {
+  const schema = {
+    title: "SomethingHappened",
+    "x-launchway-source": "<%= domain %>.<%= domain %>-api",
+    "x-launchway-detail-type": "SomethingHappened",
+  };
+
+  it("reads the event's place on the bus", () => {
+    expect(eventOf(schema, "x.schema.json", "<%= domain %>")).toEqual({
+      name: "SomethingHappened",
+      source: "<%= domain %>.<%= domain %>-api",
+      detailType: "SomethingHappened",
+    });
+  });
+
+  it("rejects a missing or foreign source and a detail-type other than the title", () => {
+    expect(() =>
+      eventOf({ ...schema, "x-launchway-source": undefined }, "x", "<%= domain %>"),
+    ).toThrow("x-launchway-source");
+    expect(() =>
+      eventOf({ ...schema, "x-launchway-source": "not-<%= domain %>.some-project" }, "x", "<%= domain %>"),
+    ).toThrow("<%= domain %>.<project>");
+    expect(() =>
+      eventOf({ ...schema, "x-launchway-detail-type": "OtherThing" }, "x", "<%= domain %>"),
+    ).toThrow("equal to `title`");
+  });
+});

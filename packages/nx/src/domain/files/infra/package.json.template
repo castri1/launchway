@@ -1,0 +1,50 @@
+{
+  "name": "@<%= domain %>/infra",
+  "version": "0.0.0",
+  "private": true,
+  "description": "<%= domain %> domain infra (CDK): resources the whole domain shares, starting with its feature flags in AWS AppConfig.",
+  "type": "module",
+  "nx": {
+    "name": "<%= infraProject %>",
+    "tags": [
+      "domain:<%= domain %>",
+      "type:project"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "synth": {
+        "command": "rm -rf cdk.out && node main.ts",
+        "options": {
+          "cwd": "{projectRoot}",
+          "env": {
+            "CDK_OUTDIR": "cdk.out"
+          }
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production"
+        ],
+        "outputs": [
+          "{projectRoot}/cdk.out"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/cdk-patterns": "<%= cdkPatternsSpecifier %>",
+    "@platform/config": "workspace:*",
+    "aws-cdk-lib": "catalog:",
+    "constructs": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,41 @@
+# The <%= project %> contract. Breaking changes fail `pnpm check:contracts`: once merged, routes
+# and response properties can be added but not removed or changed.
+# Request body schemas live in components.schemas, written out in full (no $ref): the infra
+# passes them to API Gateway with openApiSchema("<Name>"), and the handlers validate again.
+openapi: 3.0.3
+info:
+  title: <%= project %>
+  version: 1.0.0
+  description: <%- JSON.stringify(description + " Every call is signed with AWS SigV4 (IAM authorization).") %>
+servers:
+  # The project is mounted at its base path; the paths below are relative to it.
+  - url: https://api.example.com/<%= basePath %>
+security:
+  - sigv4: []
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Answers while the API and its function work.
+      responses:
+        "200":
+          description: The API works.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+components:
+  securitySchemes:
+    sigv4:
+      type: apiKey
+      name: Authorization
+      in: header
+      x-amazon-apigateway-authtype: awsSigv4
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]

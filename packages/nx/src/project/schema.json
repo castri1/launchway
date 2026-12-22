@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "LaunchwayProject",
+  "title": "New project",
+  "description": "Creates domains/<domain>/projects/<name>: app/ (TypeScript or Python), infra/ (CDK, which gets its own pipeline <name>-infra automatically) and a README with Well-Architected notes. An api is a REST API (ProjectApi) at /<domain>/<name> with an authenticated GET /health route, its OpenAPI file and tests. A worker subscribes to one contract event on the shared bus (EventSubscription) and processes it from a queue (QueueWorker). Also adds the project to the root tsconfig.json (TypeScript) or the uv workspace and uv.lock (Python), and a row to the domain's AGENTS.md. Run as `pnpm new project <domain> <name> --kind api|worker --lang ts|python [--event [<domain>/]<EventName>]`.",
+  "type": "object",
+  "properties": {
+    "domain": {
+      "type": "string",
+      "description": "The domain the project belongs to, such as orders. It must exist (pnpm new domain).",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "$default": { "$source": "argv", "index": 0 },
+      "x-prompt": "Domain of the project?"
+    },
+    "name": {
+      "type": "string",
+      "description": "The project name in kebab-case, unique in the whole repository, such as invoice-api. Nx projects <name> (app) and <name>-infra (infra, also the pipeline's name); Python package <domain>-<name>. `infra` is reserved.",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "$default": { "$source": "argv", "index": 1 },
+      "x-prompt": "Project name (kebab-case, such as invoice-api)?"
+    },
+    "kind": {
+      "type": "string",
+      "description": "api: a REST API (ProjectApi). worker: processes one event from the shared bus through a queue (EventSubscription and QueueWorker); needs --event.",
+      "enum": ["api", "worker"],
+      "x-prompt": {
+        "message": "What kind of project?",
+        "type": "list",
+        "items": [
+          { "value": "api", "label": "api: a REST API" },
+          { "value": "worker", "label": "worker: processes one event from the bus" }
+        ]
+      }
+    },
+    "lang": {
+      "type": "string",
+      "description": "The app's language: ts (TypeScript, Vitest) or python (uv, pytest, Pyright). The infra is always TypeScript CDK.",
+      "enum": ["ts", "python"],
+      "x-prompt": {
+        "message": "Language of the app?",
+        "type": "list",
+        "items": [
+          { "value": "ts", "label": "TypeScript" },
+          { "value": "python", "label": "Python" }
+        ]
+      }
+    },
+    "event": {
+      "type": "string",
+      "description": "Workers only: the event to subscribe to, as EventName (an event of the project's domain) or <domain>/EventName (another domain's event, through its contracts). It must exist in that domain's libs/contracts/events; create it with `pnpm new event`.",
+      "pattern": "^([a-z][a-z0-9]*(-[a-z0-9]+)*/)?[A-Z][A-Za-z0-9]*$"
+    },
+    "description": {
+      "type": "string",
+      "description": "One sentence on what the project does, for its README and openapi.yaml. Default: a generic sentence to replace."
+    }
+  },
+  "required": ["domain", "name", "kind", "lang"],
+  "additionalProperties": false
+}

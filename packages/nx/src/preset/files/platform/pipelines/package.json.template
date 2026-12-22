@@ -1,0 +1,56 @@
+{
+  "name": "@platform/pipelines",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The pipelines (CDK): one AWS CodePipeline per deploy unit in the devops account, plus their shared artifact bucket. A person deploys it once; after that it updates itself.",
+  "type": "module",
+  "nx": {
+    "name": "platform-pipelines",
+    "tags": [
+      "scope:platform",
+      "type:project"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "synth": {
+        "command": "rm -rf cdk.out && node main.ts",
+        "options": {
+          "cwd": "{projectRoot}",
+          "env": {
+            "CDK_OUTDIR": "cdk.out"
+          }
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production",
+          "{workspaceRoot}/package.json",
+          "{workspaceRoot}/domains/**/package.json",
+          "{workspaceRoot}/domains/**/project.json",
+          "{workspaceRoot}/sites/**/package.json",
+          "{workspaceRoot}/sites/**/project.json"
+        ],
+        "outputs": [
+          "{projectRoot}/cdk.out"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/pipelines": "catalog:",
+    "@launchway/platform-shared": "catalog:",
+    "@platform/config": "workspace:*",
+    "aws-cdk-lib": "catalog:",
+    "constructs": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

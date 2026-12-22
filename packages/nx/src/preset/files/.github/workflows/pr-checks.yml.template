@@ -1,0 +1,111 @@
+# Checks on every pull request and on every push to main. Both jobs are meant to be
+# required status checks on main (branch protection): "checks" and "secret-scan".
+#
+# Every third-party action is pinned to a full commit SHA; Renovate keeps the pins current.
+# The gitleaks binary is pinned by version and SHA256 (see the secret-scan job).
+
+name: pr-checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, so the contract check can find the merge-base with origin/main.
+          fetch-depth: 0
+
+      # pnpm's version comes from the "packageManager" field of package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Same uv as the pipelines (UV_VERSION in platform/pipelines/scripts/install-toolchain.sh).
+          version: "0.14.0"
+          # uv reads the Python version from .python-version.
+          enable-cache: true
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Python dependencies
+        # --locked fails if uv.lock doesn't match pyproject.toml (--frozen would not notice).
+        run: uv sync --locked
+
+      - name: Install oasdiff (pinned version, checked by SHA256)
+        run: bash node_modules/@launchway/repo-checks/scripts/install-oasdiff.sh
+
+      # On pull requests, the contract check compares against the merge-base with origin/main.
+      - name: Format check, lint, typecheck, tests and repository checks
+        run: pnpm check
+
+      # On a push to main the merge-base is HEAD itself, so compare with the previous main commit.
+      - name: Contract check against the previous main commit
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: pnpm check:contracts --base "$BEFORE"
+
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Update both values together, from the release's gitleaks_<version>_checksums.txt.
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks (verified by SHA256)
+        run: |
+          cd "$RUNNER_TEMP"
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "$archive" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Scan the new commits for secrets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            range="${PR_BASE_SHA}..${PR_HEAD_SHA}"
+          elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            range="${PUSH_BEFORE_SHA}..${PUSH_AFTER_SHA}"
+          else
+            range="${PUSH_AFTER_SHA}"   # first push: scan the whole history
+          fi
+          echo "Scanning commits: ${range}"
+          # --ignore-gitleaks-allow: inline "gitleaks:allow" comments must not hide secrets in CI.
+          gitleaks git --log-opts="${range}" --ignore-gitleaks-allow --redact --no-banner --verbose .

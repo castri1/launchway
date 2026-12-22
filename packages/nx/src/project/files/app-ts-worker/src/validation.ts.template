@@ -1,0 +1,30 @@
+// Validates events against their contract: the JSON Schema bundled into the code as a constant
+// by the contracts package. Nothing is read from files at runtime.
+import { Ajv2020, type ErrorObject } from "ajv/dist/2020.js";
+import formats from "ajv-formats";
+
+const ajv = new Ajv2020({ allErrors: true, strict: true });
+// ajv-formats is a CommonJS module; its plugin is the `default` export.
+formats.default(ajv);
+// The event schemas name their place on the bus with these keywords; they validate nothing.
+ajv.addVocabulary(["x-launchway-source", "x-launchway-detail-type"]);
+
+export type Validation<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly problems: string[] };
+
+/** A validator for one schema. Its problems name fields and rules, never the values. */
+export function validator<T>(schema: object, subject: string): (value: unknown) => Validation<T> {
+  const validate = ajv.compile<T>(schema);
+  return (value) =>
+    validate(value)
+      ? { ok: true, value }
+      : { ok: false, problems: (validate.errors ?? []).map((error) => describe(subject, error)) };
+}
+
+function describe(subject: string, error: ErrorObject): string {
+  const where = subject + error.instancePath.replaceAll("/", ".");
+  const extra =
+    error.keyword === "additionalProperties" ? ` (${String(error.params.additionalProperty)})` : "";
+  return `${where} ${error.message ?? "is invalid"}${extra}`;
+}

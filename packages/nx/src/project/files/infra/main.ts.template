@@ -1,0 +1,7 @@
+// The CDK app of <%= project %>: one stack per environment (<%= domain %>-<%= project %>-<environment>).
+// `pnpm synth <%= infraProject %>` runs it and writes the templates to cdk.out/.
+import { launchwayApp } from "@launchway/cdk-patterns";
+import { config } from "@platform/config";
+import { build } from "./src/stack.ts";
+
+launchwayApp({ config, domain: "<%= domain %>", project: "<%= project %>", build }).app.synth();

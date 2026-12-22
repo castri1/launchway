@@ -1,0 +1,15 @@
+[project]
+name = "<%= pythonPackage %>"
+version = "0.0.0"
+description = "<%= project %> app: handles <%= event.name %> events from its queue."
+requires-python = ">=3.15"
+dependencies = [
+  "<%= event.contractsPythonPackage %>",
+]
+
+[tool.uv.sources]
+<%= event.contractsPythonPackage %> = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"

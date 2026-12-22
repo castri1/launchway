@@ -1,0 +1,35 @@
+{
+  "name": "@platform/config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "This repository's config: the ordered list of environments (accounts, regions, network and security switches) every project deploys through, the devops account and the pipeline settings.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.ts",
+      "default": "./index.ts"
+    }
+  },
+  "nx": {
+    "tags": [
+      "scope:platform",
+      "type:lib"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/config": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

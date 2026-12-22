@@ -1,0 +1,105 @@
+<% if (kind === "api") { -%>
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type JsonSchema,
+  <%= lang === "ts" ? "nodeCode" : "pythonCode" %>,
+  ProjectApi,
+  ProjectFunction,
+  type ProjectStack,
+} from "@launchway/cdk-patterns";
+import { Duration } from "aws-cdk-lib";
+import { parse } from "yaml";
+
+/** The app's folder: its handlers and its openapi.yaml. */
+const APP = join(import.meta.dirname, "../../app");
+const OPENAPI = join(APP, "openapi.yaml");
+
+<% if (lang === "ts") { -%>
+/**
+ * The app's Lambda code: one bundle of src/index.ts, which exports every handler. Each function
+ * picks its handler by export name.
+ */
+const appCode = (exportName: string) => nodeCode(join(APP, "src/index.ts"), { exportName });
+<% } else { -%>
+/** The app's Lambda code: the `<%= pythonPackage %>` package; each function picks its handler. */
+const appCode = (handler: string) =>
+  pythonCode(APP, "<%= pythonPackage %>", `<%= pythonModule %>.handler.${handler}`);
+<% } -%>
+
+/**
+ * The handlers' timeout: well under API Gateway's 29-second integration timeout (ProjectApi
+ * rejects 29 seconds or more).
+ */
+export const HANDLER_TIMEOUT = Duration.seconds(10);
+
+/** Adds <%= project %>'s resources to one environment's stack. */
+export function build(stack: ProjectStack): void {
+  const getHealth = new ProjectFunction(stack, "GetHealth", {
+    description: "GET /health: answers while the API works",
+    code: appCode("<%= lang === "ts" ? "getHealth" : "get_health" %>"),
+    timeout: HANDLER_TIMEOUT,
+  });
+
+  // Routes are relative to the base path: GET /<%= basePath %>/health on the shared API address.
+  // Every route requires IAM authorization (SigV4) unless it is marked public with a written
+  // reason. To validate a request body, add its schema to openapi.yaml and pass
+  // `{ body: openApiSchema("<Name>") }` to addRoute: API Gateway rejects other bodies with 400.
+  const api = new ProjectApi(stack, "Api", { basePath: "<%= basePath %>" });
+  api.addRoute("GET", "/health", getHealth);
+}
+
+/**
+ * A schema from the app's openapi.yaml (`components.schemas.<name>`), so API Gateway validates
+ * requests against the documented contract. It must not use `$ref`: API Gateway receives it as
+ * a standalone JSON Schema (draft 4) model.
+ */
+export function openApiSchema(name: string): JsonSchema {
+  const document = parse(readFileSync(OPENAPI, "utf8")) as {
+    components?: { schemas?: Record<string, JsonSchema> };
+  };
+  const schema = document.components?.schemas?.[name];
+  if (schema === undefined) {
+    throw new Error(`${OPENAPI} has no components.schemas.${name}.`);
+  }
+  if (JSON.stringify(schema).includes('"$ref"')) {
+    throw new Error(
+      `${OPENAPI}: components.schemas.${name} uses $ref; write the schema out in full so API Gateway can use it.`,
+    );
+  }
+  return schema;
+}
+<% } else { -%>
+import { join } from "node:path";
+import {
+  EventSubscription,
+  <%= lang === "ts" ? "nodeCode" : "pythonCode" %>,
+  type ProjectStack,
+  QueueWorker,
+} from "@launchway/cdk-patterns";
+import { <%= event.constant %> } from "<%= event.contractsPackage %>";
+
+/** The app's folder. */
+const APP = join(import.meta.dirname, "../../app");
+
+/** Adds <%= project %>'s resources to one environment's stack. */
+export function build(stack: ProjectStack): void {
+  // A queue, the function that processes it (partial batch failures), a dead-letter queue and
+  // alarms. Grant the function what it uses with the resources' grant… methods.
+  const worker = new QueueWorker(stack, "Worker", {
+    description: "Handles each <%= event.name %> event",
+<% if (lang === "ts") { -%>
+    code: nodeCode(join(APP, "src/index.ts"), { exportName: "handler" }),
+<% } else { -%>
+    code: pythonCode(APP, "<%= pythonPackage %>", "<%= pythonModule %>.handler.handle"),
+<% } -%>
+  });
+
+  // <%= event.name %> from <%= event.source %>, delivered from the shared bus to the queue.
+  new EventSubscription(stack, "<%= event.name %>", {
+    name: "<%= subscriptionName %>",
+    filter: { source: <%= event.constant %>.source, detailType: <%= event.constant %>.detailType },
+    target: { queue: worker.queue },
+  });
+}
+<% } -%>

@@ -1,0 +1,12 @@
+# <%= domain %> events
+
+One JSON Schema per event, `<event-name>.schema.json`, describing the event's `detail`. Add one
+with:
+
+```bash
+pnpm new event <%= domain %> <EventName> --producer <project>
+```
+
+Then edit its properties before the first merge: once merged, a schema only accepts additive
+changes (`pnpm check:contracts`). After any change, regenerate the types with
+`pnpm nx run <%= contractsPackage %>:generate`. See the domain's [`AGENTS.md`](../../../AGENTS.md).

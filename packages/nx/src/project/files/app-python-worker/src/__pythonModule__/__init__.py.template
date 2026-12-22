@@ -1,0 +1,1 @@
+"""<%= project %>: handles <%= event.name %> events of the <%= event.domain %> domain."""

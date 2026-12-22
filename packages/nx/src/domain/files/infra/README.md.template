@@ -1,0 +1,57 @@
+# <%= infraProject %>
+
+The `<%= domain %>` domain's own infrastructure: resources the whole domain shares, deployed by its
+own pipeline as stacks `<%= domain %>-infra-<environment>` (`launchwayDomainApp()` from
+`@launchway/cdk-patterns`). It starts with only the domain's feature flags.
+
+## Feature flags
+
+`flags.json` lists the domain's flags and their value in each environment of
+`platform/config/environments.ts`. An environment that isn't listed has the flag off. It starts
+empty; a flag looks like this:
+
+```json
+{
+  "flags": {
+    "new-checkout": {
+      "description": "What the flag turns on, in one sentence.",
+      "environments": { "staging": true, "prod": false }
+    }
+  }
+}
+```
+
+`DomainFlags` turns it into AWS AppConfig resources in each environment: the application
+`<%= domain %>`, an environment named after the account's environment, the `feature-flags` profile
+(type `AWS.AppConfig.FeatureFlags`) with that environment's values, and a deployment that
+applies every change at once with no bake time. The IDs are published in SSM under
+`/domains/<%= domain %>/flags/`, where the domain's projects read them during deployment.
+
+- **Turning a flag on or off** is a pull request that changes `flags.json`. Once merged, this
+  project's pipeline deploys only the AppConfig change, environment by environment; prod waits
+  for the pipeline's approval. Running functions see the new value within about a minute (their
+  next AppConfig poll), with no redeploy of the projects.
+- **Rollback** is the same pull request in reverse: set the environment back to `false`.
+- **Don't change flags in the AppConfig console.** `flags.json` is the only source: the next
+  deployment of this project replaces any console change.
+- **Adding a flag:** add it here off everywhere, ship the code that reads it (projects use
+  `DomainFlags.fromDomain(stack, "<%= domain %>").grantRead(fn)` in their infra and `isEnabled()`
+  from `@launchway/flags` or `launchway_flags.is_enabled()` in the app), then turn it on in
+  staging, test, and turn it on in prod (design.md section 6, "Feature flags").
+- **Removing a flag:** first remove the code that reads it (it then counts as off), then remove
+  it here.
+- Flag names are kebab-case, at most 64 characters, with a description. Synthesis fails on an
+  invalid file or an environment that isn't in `platform/config/environments.ts`
+  (`schemas/flags.schema.json` in `@launchway/cdk-patterns`, the `$schema` of `flags.json`).
+
+This project must be deployed to an environment before a project that reads its flags, since
+those read the SSM parameters it publishes.
+
+**Cost:** AppConfig has no fixed cost. Reading flags is billed per configuration request and per
+configuration received ([AWS Systems Manager pricing](https://aws.amazon.com/systems-manager/pricing/));
+the hosted configuration store is free.
+
+```bash
+pnpm test <%= infraProject %>     # stack tests
+pnpm synth <%= infraProject %>    # templates and cdk-nag, into cdk.out/
+```

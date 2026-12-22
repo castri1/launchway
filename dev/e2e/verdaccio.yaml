@@ -1,0 +1,59 @@
+# The local npm registry of `pnpm e2e` (dev/e2e/registry.ts). Never a real registry.
+#
+# registry.ts copies this file into a new temporary folder and starts Verdaccio there, on
+# 127.0.0.1 and a free port, so `storage` is that folder and every run starts empty.
+# Docs: https://verdaccio.org/docs/configuration
+
+storage: ./storage
+
+# No web interface and no audit endpoint: the test only installs and publishes.
+web:
+  enable: false
+middlewares:
+  audit:
+    enabled: false
+
+# Publishing needs a login. registry.ts writes the htpasswd file before Verdaccio starts, with
+# one user and a random password; max_users: -1 forbids registering anyone else. Installs need no
+# login.
+auth:
+  htpasswd:
+    file: ./htpasswd
+    max_users: -1
+
+uplinks:
+  npmjs:
+    url: https://registry.npmjs.org/
+    # Tarballs pass through without being stored: the storage is thrown away after each run.
+    cache: false
+
+packages:
+  # Launchway's own packages exist only here: never looked up on npmjs, so an install can only
+  # get the versions this run published.
+  # No `unpublish`: Verdaccio then applies `publish`, so only that user could.
+  "@launchway/*":
+    access: $all
+    publish: $authenticated
+  create-launchway:
+    access: $all
+    publish: $authenticated
+  # Everything else comes from npmjs, read-only.
+  "@*/*":
+    access: $all
+    proxy: npmjs
+  "**":
+    access: $all
+    proxy: npmjs
+
+server:
+  keepAliveTimeout: 60
+  # No CORS headers: no web page may read from or write to this registry.
+  cors:
+    origin: false
+
+max_body_size: 100mb
+
+log:
+  type: stdout
+  format: pretty
+  level: warn

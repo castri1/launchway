@@ -1,0 +1,25 @@
+import json
+
+import pytest
+
+from <%= pythonModule %>.handler import get_health
+
+
+def test_health_answers_200_with_a_json_body() -> None:
+    response = get_health({"headers": {}}, None)
+    assert response["statusCode"] == 200
+    assert response["headers"]["content-type"] == "application/json"
+    assert json.loads(response["body"]) == {"status": "ok"}
+
+
+def test_allows_only_the_environments_origins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://app.example.com")
+    allowed = get_health({"headers": {"Origin": "https://app.example.com"}}, None)
+    assert allowed["headers"]["Access-Control-Allow-Origin"] == "https://app.example.com"
+    other = get_health({"headers": {"origin": "https://evil.example.com"}}, None)
+    assert "Access-Control-Allow-Origin" not in other["headers"]
+    assert other["headers"]["Vary"] == "Origin"
+
+
+def test_reads_a_request_without_headers() -> None:
+    assert get_health({"headers": None}, None)["statusCode"] == 200

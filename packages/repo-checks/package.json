@@ -1,0 +1,97 @@
+{
+  "name": "@launchway/repo-checks",
+  "version": "0.0.0",
+  "description": "Repository checks: module boundaries, contract compatibility, lockfile sources, no IAM users in templates.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/castri1/launchway.git",
+    "directory": "packages/repo-checks"
+  },
+  "homepage": "https://github.com/castri1/launchway/tree/main/packages/repo-checks#readme",
+  "bugs": {
+    "url": "https://github.com/castri1/launchway/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "launchway-check": "./src/bin/launchway-check.ts",
+    "launchway-run": "./src/bin/launchway-run.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./package.json": "./package.json"
+    },
+    "bin": {
+      "launchway-check": "./dist/bin/launchway-check.js",
+      "launchway-run": "./dist/bin/launchway-run.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "scripts",
+    "oasdiff.yaml",
+    "!**/*.test.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "nx": {
+    "tags": [
+      "scope:launchway",
+      "type:tool"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "install-oasdiff": {
+        "command": "bash {projectRoot}/scripts/install-oasdiff.sh",
+        "cache": false
+      },
+      "test": {
+        "dependsOn": [
+          "install-oasdiff"
+        ]
+      },
+      "build": {
+        "command": "rm -rf dist && tsc -p tsconfig.build.json && node ../../dev/copy-assets.ts",
+        "options": {
+          "cwd": "{projectRoot}"
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{workspaceRoot}/dev/copy-assets.ts"
+        ],
+        "outputs": [
+          "{projectRoot}/dist"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@launchway/config": "catalog:",
+    "yaml": "catalog:"
+  },
+  "peerDependencies": {
+    "@nx/devkit": ">=24.1.0 <25"
+  },
+  "devDependencies": {
+    "@nx/devkit": "catalog:",
+    "vitest": "catalog:"
+  }
+}

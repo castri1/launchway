@@ -1,0 +1,74 @@
+import type { SQSEvent } from "aws-lambda";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { handler, read<%= event.name %> } from "./index.ts";
+
+<% if (!exampleComplete) { -%>
+// Written by the generator from the schema; it could not satisfy every rule of the schema
+// (a pattern, a format or a reference): make it a valid <%= event.name %>.
+<% } -%>
+/** A valid <%= event.name %> detail. */
+const DETAIL = <%- exampleJson %>;
+
+function envelope(detail: unknown, detailType = "<%= event.name %>") {
+  return {
+    version: "0",
+    id: "evt-1",
+    "detail-type": detailType,
+    source: "<%= event.source %>",
+    time: "2026-12-01T10:00:01Z",
+    detail,
+  };
+}
+
+function batch(...bodies: string[]): SQSEvent {
+  return {
+    Records: bodies.map((body, i) => ({ messageId: `m-${i}`, body })),
+  } as unknown as SQSEvent;
+}
+
+beforeEach(() => {
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("<%= project %> worker", () => {
+  it("handles every message of a batch", async () => {
+    const body = JSON.stringify(envelope(DETAIL));
+    expect(await handler(batch(body, body))).toEqual({ batchItemFailures: [] });
+  });
+
+  it("reports only the failed messages", async () => {
+    const result = await handler(
+      batch(
+        JSON.stringify(envelope(DETAIL)),
+        JSON.stringify(envelope({})),
+        "not json",
+        JSON.stringify(envelope(DETAIL, "SomethingElse")),
+      ),
+    );
+    expect(result).toEqual({
+      batchItemFailures: [{ itemIdentifier: "m-1" }, { itemIdentifier: "m-2" }, { itemIdentifier: "m-3" }],
+    });
+  });
+
+  it("fails a message holding an array if any of its events fails", async () => {
+    const body = JSON.stringify([envelope(DETAIL), envelope({})]);
+    expect(await handler(batch(body))).toEqual({ batchItemFailures: [{ itemIdentifier: "m-0" }] });
+  });
+
+  it("reads the event in every delivery shape", () => {
+    for (const message of [envelope(DETAIL), envelope(JSON.stringify(DETAIL)), DETAIL]) {
+      expect(read<%= event.name %>(message)).toEqual(DETAIL);
+    }
+  });
+
+  it("rejects another source", () => {
+    expect(() => read<%= event.name %>({ ...envelope(DETAIL), source: "other.project" })).toThrow(
+      "expected source",
+    );
+  });
+});

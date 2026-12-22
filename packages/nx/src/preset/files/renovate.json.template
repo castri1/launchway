@@ -1,0 +1,45 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependency updates for pnpm (package.json and pnpm-workspace.yaml catalogs), uv (pyproject.toml and uv.lock) and GitHub Actions.",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    "helpers:pinGitHubActionDigests",
+    "group:allNonMajor",
+    "schedule:weekly"
+  ],
+  "timezone": "UTC",
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "vulnerabilityAlerts": {
+    "labels": ["security"]
+  },
+  "packageRules": [
+    {
+      "description": "Major updates get their own pull request, labeled for review.",
+      "matchUpdateTypes": ["major"],
+      "labels": ["dependencies", "major"]
+    },
+    {
+      "description": "Node.js (.node-version) and pnpm (packageManager) are installed in the pipelines with checksums pinned in platform/pipelines/scripts/install-toolchain.sh. Their updates get a pull request of their own, outside the non-major group, which fails CI until the new versions' checksums are added there (the script says where to find them).",
+      "matchManagers": ["nodenv"],
+      "labels": ["dependencies", "toolchain-checksums"],
+      "groupName": "toolchain (add checksums)"
+    },
+    {
+      "description": "pnpm in packageManager: same group as the rule above.",
+      "matchDepNames": ["pnpm"],
+      "matchDepTypes": ["packageManager"],
+      "labels": ["dependencies", "toolchain-checksums"],
+      "groupName": "toolchain (add checksums)"
+    },
+    {
+      "description": "Launchway's packages move only through `pnpm launchway update`, which also applies each version's changes to this repository's own files.",
+      "matchPackageNames": ["@launchway/**"],
+      "enabled": false
+    }
+  ]
+}

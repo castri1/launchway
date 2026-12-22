@@ -1,0 +1,48 @@
+import { readFileSync } from "node:fs";
+import { launchwayDomainApp } from "@launchway/cdk-patterns";
+import { config } from "@platform/config";
+import { App } from "aws-cdk-lib";
+import { Template } from "aws-cdk-lib/assertions";
+import { CloudAssembly } from "aws-cdk-lib/cx-api";
+import { afterAll, describe, expect, it } from "vitest";
+import { build, FLAGS_FILE } from "./stack.ts";
+
+// Vitest stops its workers before Node's exit hooks run, where CDK would remove the temporary
+// cdk.out folders of apps synthesized without an outdir: remove them after this file.
+afterAll(() => CloudAssembly.cleanupTemporaryDirectories());
+
+const { stacks } = launchwayDomainApp({ config, domain: "<%= domain %>", build, app: new App() });
+const templates = new Map(stacks.map((stack) => [stack.config.name, Template.fromStack(stack)]));
+
+/** The feature-flags document a template deploys. */
+function deployed(environment: string) {
+  const template = templates.get(environment) as Template;
+  const [version] = Object.values(
+    template.findResources("AWS::AppConfig::HostedConfigurationVersion"),
+  ) as { Properties: { Content: string } }[];
+  return JSON.parse(version?.Properties.Content ?? "{}") as {
+    values: Record<string, { enabled: boolean }>;
+  };
+}
+
+describe("<%= domain %> infra", () => {
+  it("has one stack per environment, named <%= domain %>-infra-<environment>", () => {
+    expect(stacks.length).toBeGreaterThan(0);
+    for (const stack of stacks) {
+      expect(stack.stackName).toBe(`<%= domain %>-infra-${stack.config.name}`);
+    }
+  });
+
+  it("deploys each environment's flag values from flags.json", () => {
+    const file = JSON.parse(readFileSync(FLAGS_FILE, "utf8")) as {
+      flags: Record<string, { environments: Record<string, boolean> }>;
+    };
+    for (const environment of templates.keys()) {
+      const values = deployed(environment).values;
+      expect(Object.keys(values).sort()).toEqual(Object.keys(file.flags).sort());
+      for (const [name, flag] of Object.entries(file.flags)) {
+        expect(values[name]).toEqual({ enabled: flag.environments[environment] === true });
+      }
+    }
+  });
+});

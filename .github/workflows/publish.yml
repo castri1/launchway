@@ -1,0 +1,222 @@
+# Publishes Launchway's twelve npm packages (packages/*: @launchway/* and create-launchway) at one
+# version, with npm trusted publishing and provenance (decision 0009, dev/release/README.md).
+#
+# Started only by pushing a tag v<version> on a commit of main, after the version pull request
+# (`pnpm packages:version <version>`) is merged. Three jobs:
+#   verify   read-only: the repository is public (npm records provenance only for public
+#            repositories), the tag is on main and matches every package's version, then
+#            `pnpm check` and `pnpm e2e`, then packs the tarballs and hands them to the next jobs.
+#   scan     installs and builds nothing: scans the tarballs with the secret
+#            LAUNCHWAY_PRIVATE_VALUES (required), the only job and step that gets it.
+#   publish  runs in the GitHub environment `npm`, whose required reviewer approves every
+#            publish. It installs nothing: it publishes the verified tarballs with
+#            `pnpm publish <tarball>`, dependencies first, authenticated by GitHub's OIDC token
+#            (npm trusted publishing: no npm token exists anywhere) and with provenance.
+# A failed publish can be re-run ("Re-run failed jobs"): versions already published are skipped
+# once publish.ts has checked they are the same tarballs (npm's dist.integrity); if one differs,
+# nothing is published.
+#
+# Every third-party action is pinned to a full commit SHA; Renovate keeps the pins current.
+# The toolchain is set up as in checks.yml, except that no job restores or saves a cache (no
+# pnpm store, no setup-node or setup-uv cache, no actions/cache, so no Nx cache either): what a
+# release builds and publishes never comes from a cache another workflow could have written.
+# Every dependency is downloaded fresh and checked against the lockfiles' integrity hashes.
+
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+
+# Each job grants itself what it needs.
+permissions: {}
+
+# One publish at a time, never cancelled half-way.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      # npm generates provenance only for public repositories. Publishing without it would put
+      # versions on npm, forever, that nobody can trace to this repository: stop instead.
+      # Read live, not from the event (a re-run keeps the event of the first run), so re-running
+      # after making the repository public works.
+      - name: The repository is public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VISIBILITY="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .visibility)"
+          if [ "$VISIBILITY" != "public" ]; then
+            echo "::error::${GITHUB_REPOSITORY} is ${VISIBILITY}. npm records provenance only for packages published from a public repository, and Launchway is published only with provenance (decision 0009). Make the repository public, then re-run this workflow."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history: main, to check the tag is on it, and the merge-base for pnpm check.
+          fetch-depth: 0
+
+      - name: The tag is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::${GITHUB_REF_NAME} points at $(git rev-parse HEAD), which is not on main. Tag a commit of main (the merge of the version pull request)."
+            exit 1
+          fi
+
+      # pnpm's version comes from the "packageManager" field of package.json. No store cache.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: false
+
+      # No dependency cache: nothing restored that another workflow could have written.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: The tag matches every package's version
+        run: node dev/release/publish.ts check-tag "$GITHUB_REF_NAME"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Same uv as new repositories' pipelines (UV_VERSION in
+          # packages/nx/src/preset/files/platform/pipelines/scripts/install-toolchain.sh.template).
+          version: "0.14.0"
+          # uv reads the Python version from .python-version. No uv cache.
+          enable-cache: false
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Python dependencies
+        # --locked fails if uv.lock doesn't match pyproject.toml (--frozen would not notice).
+        run: uv sync --locked
+
+      - name: Install oasdiff (pinned version, checked by SHA256)
+        run: bash node_modules/@launchway/repo-checks/scripts/install-oasdiff.sh
+
+      - name: Format check, lint, typecheck, tests and repository checks
+        run: pnpm check
+
+      - name: End-to-end test of the packages
+        run: pnpm e2e --log "$RUNNER_TEMP/launchway-e2e.log"
+
+      - name: Upload the e2e log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launchway-e2e-log
+          path: ${{ runner.temp }}/launchway-e2e.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Build and pack every package
+        run: node dev/release/pack.ts "$RUNNER_TEMP/launchway-tarballs"
+
+      - name: List the tarballs and their SHA-256
+        working-directory: ${{ runner.temp }}/launchway-tarballs
+        run: |
+          {
+            echo "### Tarballs of ${GITHUB_REF_NAME}"
+            echo
+            echo '```'
+            sha256sum -- *.tgz
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The publish job downloads this artifact; the download fails if its digest changed.
+      - name: Hand the tarballs to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launchway-tarballs
+          path: ${{ runner.temp }}/launchway-tarballs/*.tgz
+          retention-days: 7
+          if-no-files-found: error
+
+  # The exact list of private values (the repository secret LAUNCHWAY_PRIVATE_VALUES, one value
+  # per line) is checked here, not in verify: this job installs and builds nothing, so while the
+  # secret is in a process, only dev/release/scan.ts and the two files it imports run, with
+  # Node.js built-ins only. Only the scan step gets the secret; scan.ts never prints a value.
+  scan:
+    name: scan
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # For dev/release/scan.ts and the root package.json (Launchway's repository) only.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No dependency cache: this job restores nothing another workflow could have written.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Download the verified tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: launchway-tarballs
+          path: ${{ runner.temp }}/launchway-tarballs
+
+      - name: Scan the tarballs for private values
+        env:
+          LAUNCHWAY_PRIVATE_VALUES: ${{ secrets.LAUNCHWAY_PRIVATE_VALUES }}
+        run: node dev/release/scan.ts --tarballs "$RUNNER_TEMP/launchway-tarballs"
+
+  publish:
+    name: publish
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The `npm` environment's required reviewer approves this job: that is the go for every
+    # publish. npm's trusted publisher for each package names this workflow and this environment.
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/create-launchway
+    permissions:
+      contents: read
+      # GitHub's OIDC token: npm exchanges it for a short-lived publish token (trusted
+      # publishing) and it signs the provenance statements.
+      id-token: write
+    steps:
+      # For dev/release/publish.ts and the toolchain versions only; nothing is installed or built.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # pnpm's version comes from the "packageManager" field of package.json. No store cache.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: false
+
+      # No dependency cache and no registry-url (which would write an .npmrc for a token): this
+      # job restores nothing another workflow could have written.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Download the verified tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: launchway-tarballs
+          path: ${{ runner.temp }}/launchway-tarballs
+
+      - name: Publish to npm, dependencies first, with provenance
+        run: >-
+          node dev/release/publish.ts publish
+          --tarballs "$RUNNER_TEMP/launchway-tarballs"
+          --registry https://registry.npmjs.org/
+          --provenance

@@ -1,0 +1,12 @@
+[project]
+name = "<%= contractsPythonPackage %>"
+version = "0.0.0"
+description = "Pydantic models of the <%= domain %> domain's events, generated from the JSON Schemas in ../events."
+requires-python = ">=3.15"
+dependencies = [
+  "pydantic>=2.14,<3",
+]
+
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"

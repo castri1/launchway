@@ -1,0 +1,15 @@
+"""Event contracts of the <%= domain %> domain.
+
+Everything in `<%= contractsModule %>.generated` is generated from the JSON Schemas in
+`domains/<%= domain %>/libs/contracts/events/`, including each event's `source` and `detail-type`
+on the platform bus. Do not edit it: change the schema and run
+`pnpm nx run <%= contractsPackage %>:generate`. `pnpm new event` adds each new event's model and
+constants to the imports below.
+
+The models are strict, so they accept exactly what the schema accepts: `"1250"`, `1250.0` or
+`true` is not an integer. Read an event from its JSON text with `Model.model_validate_json`
+(for a detail already decoded, `Model.model_validate_json(json.dumps(detail))`), never from a
+Python dict with `model_validate`.
+"""
+
+__all__: list[str] = []

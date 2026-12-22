@@ -1,0 +1,63 @@
+# Decision records
+
+A decision record explains one decision about how this repository is built: what was decided,
+why, and what follows from it. Records let people and agents learn why things are the way they
+are, without digging through old pull requests. Launchway's design is in
+[`../launchway/design.md`](../launchway/design.md); a record captures a single decision in more depth, or one made
+after the design.
+
+## When to write one
+
+Write a record when a change:
+
+- picks one option over others that were reasonable (a service, a library, a pattern);
+- sets a rule that other changes must follow;
+- accepts a trade-off between Well-Architected pillars, such as cost over availability;
+- reverses or replaces an earlier decision.
+
+Small, local choices that the code explains on its own don't need one.
+
+## How
+
+- One file per decision, named `NNNN-short-title.md`: a four-digit number, one higher than the
+  last, and a title in lowercase words joined by hyphens. Example: `0002-nat-off-by-default.md`.
+- Add it in the same pull request as the change it explains.
+- Records are not edited once accepted, except to fix typos or update the status. To change a
+  decision, write a new record and mark the old one `Superseded by NNNN`.
+- Status is one of: `Proposed`, `Accepted`, `Superseded by NNNN`, `Deprecated`.
+
+## Template
+
+```markdown
+# NNNN. Title
+
+- Status: Proposed
+- Date: YYYY-MM-DD
+
+## Context
+
+What problem or question this answers, and the facts and constraints that matter.
+Name the options that were considered.
+
+## Decision
+
+What we will do, stated plainly.
+
+## Consequences
+
+What becomes easier, what becomes harder, what it costs, and what must be done next.
+
+## Well-Architected pillar favoured
+
+The pillar this decision favours, and the one it trades away, if any. For example:
+"Cost optimization, over reliability: NAT is off, so private subnets have no internet access."
+```
+
+## Records
+
+| Number | Title | Status |
+|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+
+Launchway's own decisions, which this repository follows, are in
+[`../launchway/decisions/`](../launchway/decisions/README.md).

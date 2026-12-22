@@ -1,0 +1,329 @@
+> From Launchway (`@launchway/accounts`). In this repository `platform/accounts/` holds the app that
+> passes `platform/config` to it; paths under `node_modules/@launchway/` are Launchway's code,
+> whose tests run in Launchway's own repository.
+# @platform/accounts
+
+The account setup (design.md section 5): one CDK app that creates what every project needs in
+each AWS account. A **person** deploys it from a laptop with `pnpm account:deploy <account>`;
+agents and pipelines never deploy it. Settings come from `platform/config/environments.ts`.
+
+This folder holds only this repository's part: `main.ts` passes `config` from `@platform/config`
+to `accountsApp()`, and `accounts.test.ts` pins what this repository's accounts get. The stacks
+and the `account:*` commands are Launchway's, in `@launchway/accounts` (`node_modules/@launchway/accounts`), and
+are tested there with a test config.
+
+## Accounts and stacks
+
+Each part is its own stack, so they change independently. In CloudFormation every stack is
+named `platform-<part>` (each account has its own namespace); in the CDK app and in `cdk.out/`
+it is `platform-<part>-<account>`, such as `platform-baseline-staging`. Every stack has
+termination protection, and every resource is tagged `domain=platform`, `project=accounts`,
+`environment=<account>`.
+
+| CDK stack ID | CloudFormation name | devops | each environment (staging, prod) |
+|---|---|---|---|
+| `platform-baseline-<account>` | `platform-baseline` | yes | yes |
+| `platform-alerts-<account>` | `platform-alerts` | yes | yes |
+| `platform-devops-devops` | `platform-devops` | yes | no |
+| `platform-network-<env>` | `platform-network` | no | yes |
+| `platform-events-<env>` | `platform-events` | no | yes |
+| `platform-api-<env>` | `platform-api` | no | yes |
+| `platform-frontends-<env>` | `platform-frontends` | no | yes |
+| `platform-change-sets-<env>` | `platform-change-sets` | no | yes |
+| `platform-waf-<account>` | `platform-waf` | only when `security.waf` is not `off` (never in devops) | same |
+| `platform-cloudtrail-<account>` | `platform-cloudtrail` | only when `security.cloudTrail` | same |
+| `platform-guardduty-<account>` | `platform-guardduty` | only when `security.guardDuty` | same |
+| `platform-securityhub-<account>` | `platform-securityhub` | only when `security.securityHub` | same |
+| `platform-inspector-<account>` | `platform-inspector` | only when `security.inspector` | same |
+
+`security.orgPolicies` is not built here: those policies live in the Organizations management
+account. Synthesis fails with an explanation if it is switched on.
+
+Stacks never reference each other (no cross-stack exports), so they can be deployed in any
+order. Deploy `platform-alerts` before any project whose patterns create alarms, and before
+turning on GuardDuty, Security Hub or Inspector (their rules read `/platform/alerts/topic-arn`).
+
+## Security findings reach the alerts topic
+
+The `guardDuty`, `securityHub` and `inspector` stacks each add an EventBridge rule on the
+account's default bus that sends findings to the alerts topic, so they reach `alertEmail`.
+Only HIGH and CRITICAL findings match; lower ones stay in each service's console. The rule is
+in the module's own stack, so switching the module still changes only that stack. The alerts
+topic lets EventBridge rules of its own account publish (`aws:SourceAccount`).
+
+| Module | Event | Matches |
+|---|---|---|
+| `guardDuty` | `aws.guardduty` / `GuardDuty Finding` | `severity` 7.0 or more (HIGH 7.0 to 8.9, CRITICAL 9.0 to 10.0) |
+| `securityHub` | `aws.securityhub` / `Security Hub Findings - Imported` | Security Hub's own control findings with `Severity.Label` HIGH or CRITICAL, `Compliance.Status` FAILED, `RecordState` ACTIVE and `Workflow.Status` NEW. Findings it imports from GuardDuty and Inspector are left to their own rules. A failing control is re-sent at each check: set its workflow status to NOTIFIED or SUPPRESSED in the console to stop the repeats. |
+| `inspector` | `aws.inspector2` / `Inspector2 Finding` | `severity` HIGH or CRITICAL and `status` ACTIVE |
+
+The email carries the whole event as JSON.
+
+## WAF and the API domain: two pull requests
+
+`security.waf` and `dnsDomain` create the web ACL and the API domain here, and publish
+`/platform/waf/api-acl-arn` and `/platform/api/domain-name`. Projects use them only when the
+environment's `projectApis` switches say so:
+
+```ts
+projectApis: { attachWaf: false, mapToDomain: false },
+```
+
+Every project's pipeline starts when `environments.ts` changes, but this setup is deployed by a
+person. If projects read those parameters before the account stack is deployed, their
+pipelines fail. So turning either on takes two pull requests:
+
+1. **Account:** turn on `security.waf` (or set `dnsDomain` and `hostedZoneId`). It needs the
+   platform owners' approval (cost). Merge, then run `pnpm account:deploy <environment>`.
+   Project templates don't change.
+2. **Projects:** after the deploy, turn on `projectApis.attachWaf` (or
+   `projectApis.mapToDomain`) for that environment. Merge: each project's pipeline attaches its
+   API to the web ACL, or maps it on `api.<dnsDomain>`.
+
+Validation rejects `attachWaf` without `security.waf`, and `mapToDomain` without `dnsDomain`,
+and says the same. Turning off goes the other way: first set the project switch to `false` and
+let the project pipelines finish (APIs detach), then turn off the account setting and run
+`pnpm account:deploy`; otherwise CloudFormation can't delete a web ACL or domain still in use.
+
+`findPlaceholders()` from `@platform/config` lists the placeholder values an
+account's settings still hold (`example.com` and `example.org` emails, the `example-org`
+GitHub owner, the account IDs `111111111111`, `222222222222` and `333333333333`). Validation and
+synthesis accept them, since CI and tests use them.
+
+## Synthesizing and deploying
+
+The app synthesizes every account by default. One account is selected with the CDK context
+`account` or the environment variable `LAUNCHWAY_ACCOUNT` (the context wins):
+
+```sh
+# Every account, into platform/accounts/cdk.out/ (what `pnpm synth` and `pnpm check` run)
+pnpm synth platform-accounts
+
+# One account, from platform/accounts/
+node main.ts                                   # every account
+LAUNCHWAY_ACCOUNT=staging node main.ts         # only staging's stacks
+npx cdk synth --app "node main.ts" -c account=staging
+
+# Deploying is for a person only, always through the checked command (see below):
+pnpm account:deploy staging
+```
+
+Valid account names: `devops`, then the environment names in deployment order (`staging`,
+`prod`). An unknown name fails with the valid list. Synthesis makes no AWS calls: the
+Availability Zones come from the config, not from a lookup.
+
+## SSM parameters published
+
+All are `String` parameters; lists are comma-separated. Projects read them during deployment.
+
+| Parameter | Stack | Value |
+|---|---|---|
+| `/platform/network/vpc-id` | network | VPC ID |
+| `/platform/network/private-subnet-ids` | network | 3 private subnet IDs, in zone order |
+| `/platform/network/availability-zones` | network | the 3 zones, such as `us-east-1a,us-east-1b,us-east-1c` |
+| `/platform/events/bus-arn` | events | ARN of the `platform` bus |
+| `/platform/alerts/topic-arn` | alerts | ARN of the alerts SNS topic |
+| `/platform/api/domain-name` | api, only with `dnsDomain` | `api.<dnsDomain>`; projects read it once `projectApis.mapToDomain` is on |
+| `/platform/frontends/bucket-name` | frontends | frontend files bucket name |
+| `/platform/frontends/bucket-arn` | frontends | frontend files bucket ARN |
+| `/platform/waf/api-acl-arn` | waf | ARN of the REGIONAL web ACL for APIs; projects read it once `projectApis.attachWaf` is on |
+| `/platform/devops/github-connection-arn` | devops | ARN of the CodeConnections connection |
+| `/platform/devops/github-actions-role-arn` | devops | ARN of the role GitHub Actions assumes |
+
+The devops stack's GitHub Actions role (`platform-github-actions`), which only workflow runs on
+the repository's `main` branch can assume, may only start and follow the pipelines of the devops
+account and region: `codepipeline:StartPipelineExecution`, `GetPipelineExecution`,
+`GetPipelineState`, `ListPipelineExecutions` and `ListActionExecutions`. The last two let the
+deploy workflow see which stages of a run succeeded: that the pipelines app deployed although
+updating its own pipeline ended the run, which runs the update ended (to start them again), and
+when a domain's infra has reached the first environment. It has no access to staging or prod.
+
+## The change-set role (approvals)
+
+`platform-change-sets` in each environment holds one IAM role, also named
+`platform-change-sets`. A pipeline's `Prepare` step (platform/pipelines/README.md, "Approvals")
+assumes it before an approval to create the change sets a person then approves, so code from a
+build output never holds a role that can change the environment before the approval. The
+`Deploy` step after the approval keeps using the CDK deploy role. IAM roles cost nothing.
+
+**Who may assume it:** principals of the devops account whose ARN matches
+`arn:aws:iam::<devops>:role/pipeline-prepare/<env>/*` (`aws:PrincipalArn`): the Prepare CodeBuild
+roles of that environment, which platform/pipelines creates under that IAM path. Nothing else of
+devops, and not another environment's Prepare.
+
+**What it may do** (policy in `node_modules/@launchway/accounts/src/change-sets.ts`):
+
+| Allowed | On |
+|---|---|
+| `cloudformation:CreateChangeSet` | the account's stacks (`stack/*` in its region), only change sets created with the CDK execution role (`cloudformation:RoleArn` = `cdk-hnb659fds-cfn-exec-role-<account>-<region>`) |
+| `cloudformation:DescribeChangeSet` | the same stacks. Not limited by change set name: CloudFormation doesn't supply `cloudformation:ChangeSetName` for this check (the first real Prepare was denied), and Deploy executes only the IDs Prepare summarized |
+| `cloudformation:DescribeStacks`, `DescribeStackEvents`, `GetTemplate`, `GetTemplateSummary`, `ListChangeSets` | the same stacks |
+| `iam:PassRole` | only the CDK execution role, only to `cloudformation.amazonaws.com` |
+| `ssm:GetParameter`, `GetParameters` | only `/cdk-bootstrap/hnb659fds/version` (the CDK CLI checks the bootstrap version) |
+| `s3:GetObject` | objects of the CDK assets bucket `cdk-hnb659fds-assets-<account>-<region>` (CloudFormation reads the template from there) |
+
+**Everything else is denied explicitly**, whatever is ever attached: one Deny with `NotAction`
+set to exactly the actions above (`ALLOWED_ACTIONS` in `node_modules/@launchway/accounts/src/change-sets.ts`) and `kms:Decrypt`.
+A second Deny forbids `kms:Decrypt` other than through S3 (`kms:ViaService`
+`s3.<region>.amazonaws.com`); the role's policy doesn't grant it at all: the assets bucket is encrypted with the account's `aws/s3` key,
+whose key policy lets the account's principals use it through S3, so CloudFormation can read a
+template with the caller's credentials. So the role can never execute or **delete** a change set
+(no unit's Prepare can remove another unit's pending change set and put its own under that
+name), create, update or delete a stack, change termination protection or a stack policy,
+continue or cancel an update, roll back, or assume another role (the account's CDK roles trust
+the account itself).
+
+**Every environment account needs it once.** Deploy the account setup to each environment with
+`pnpm account:deploy <env>` (a person, from a laptop, on `main`), then set
+`accountSetupVersion: 1` for that environment in `platform/config/environments.ts` and merge.
+Until then the pipelines stop before that environment if it needs approval (prod, or one with
+`approvalBefore`); an environment without approval doesn't need the role. For prod, in order:
+
+1. Fill in prod's real account ID and addresses (one pull request, with the platform owners'
+   review). Pipelines still stop before prod, now because its account setup isn't deployed.
+2. `pnpm account:bootstrap prod`, then `pnpm account:deploy prod`.
+3. Set `accountSetupVersion: 1` for prod and merge. The `platform-pipelines` pipeline then adds
+   the `prod` stage, with its approval, to every pipeline.
+
+## What a person does by hand after deploying
+
+- **devops:** approve the GitHub connection in the console (Developer Tools > Settings >
+  Connections > `platform-github` > Update pending connection). AWS creates it as `PENDING`.
+  Do it before confirming the pipelines deploy (below): CodePipeline starts every new pipeline
+  once, and without the connection those runs fail at Source.
+- **Every account:** confirm the SNS subscription email sent to `alertEmail`, otherwise alarms
+  and security findings reach nobody. Budget emails need no confirmation.
+- **Every environment, once:** after the first deploy that includes `platform-change-sets`, set
+  the environment's `accountSetupVersion` to 1 in `platform/config/environments.ts` (see "The
+  change-set role" above).
+- **After turning on `security.waf` or setting `dnsDomain`:** open the second pull request that
+  turns on `projectApis.attachWaf` or `projectApis.mapToDomain` (see above).
+- **With `dnsDomain`:** the hosted zone `hostedZoneId` must already exist in the same account
+  and be delegated, or the certificate never validates and the deploy waits.
+
+## Tests
+
+`pnpm test @launchway/accounts` (with a test config) covers the address plan (every subnet CIDR and zone, pinned), NAT
+mode switches (only NAT resources and routes change), module isolation (switching any
+security module on or off changes only its own stack; every other template stays
+byte-identical), the change-set role (its exact policy, its trust, its explicit Deny, and only
+the two accepted cdk-nag findings), the findings rules, the exact list of GuardDuty plans turned off, and a log
+group with one month of retention for every Lambda function, CDK's own included.
+
+## Commands for a person: `account:bootstrap` and `account:deploy`
+
+Run from the repository root, on a clean `main` equal to `origin/main`. Agents and CI never run
+them (AGENTS.md, hard rule 1). The code is in `node_modules/@launchway/accounts/scripts/`; `account.ts` is the entry point.
+
+| Command | What it does |
+|---|---|
+| `pnpm account:bootstrap <account>` | Checks, then `cdk bootstrap aws://<account id>/<region>` with termination protection. An environment also trusts devops (`--trust` and `--trust-for-lookup`) with `AdministratorAccess` as the CloudFormation execution policy; devops trusts no one. Shows the command and asks first. |
+| `pnpm account:deploy <account>` | Checks, lists the account's deployed `platform-*` stacks (read-only), synthesizes only that account (`--context account=<name>` into `cdk.deploy/<name>/`), runs `cdk diff`, lists the stacks, the account's fixed-cost switches (NAT mode, security modules) and any deployed stack no longer in the config, asks, then runs `cdk deploy --require-approval broadening` on those stacks from the same synthesized output, and records the deployment locally. |
+
+`<account>` is `devops` or an environment name from `platform/config/environments.ts`.
+
+**`pnpm account:deploy devops` also deploys the pipelines app** (`platform/pipelines`), after the
+devops account stacks, because the pipelines read what those publish (the GitHub connection,
+the alerts topic). It is a second step with the same safety: it lists the deployed pipelines
+stacks (read-only), synthesizes `platform/pipelines` by path (`node main.ts`, into
+`platform/pipelines/cdk.deploy/devops/`; the account scripts never import it), stops if any of
+its stacks is not for devops, runs `cdk diff`, shows the stacks, the cost and a warning for
+pipeline stacks whose unit is gone, asks, then runs `cdk deploy --require-approval broadening`
+from the same output and records it. Declining or a failed account deploy deploys no pipelines.
+This is needed once: afterwards the `platform-pipelines` pipeline updates the pipelines.
+
+| Flag | Effect |
+|---|---|
+| `--yes` | Skips the command's own question. Never skips the approval `cdk deploy` asks for changes that widen IAM or security-group access. Has no effect with `--allow-dirty`. |
+| `--allow-dirty` | Goes ahead, with a loud warning, when the tree is dirty, not on `main`, or not equal to `origin/main`. For emergencies only. Always asks, even with `--yes`, and the person must type the account name (not just `y`) to go ahead. |
+| `--profile <name>` | Uses this AWS profile instead of finding one. Its identity is still checked. |
+
+Checks, in this order, before anything changes:
+
+1. The account name is `devops` or an environment; otherwise the valid names are listed.
+2. The account's entry in `platform/config/environments.ts` has no example values left
+   (`example.com` emails, the `example-org` GitHub owner, the 111…/222…/333… account IDs);
+   otherwise the command lists them and stops. Bootstrapping an environment also checks the
+   devops entry, because the environment trusts the devops account ID.
+3. For `bootstrap` of an environment, the devops account is in the config.
+4. An AWS profile is found for the account ID (below).
+5. `aws sts get-caller-identity` with that profile returns the target account ID. An expired
+   sign-in suggests `aws sso login --profile <name>`.
+6. Git: no uncommitted or untracked changes, on `main`, and after `git fetch origin main`
+   neither ahead of nor behind `origin/main`.
+
+`account:deploy` also stops if any synthesized stack's environment is not
+`aws://<account id>/<region>` of the target.
+
+The AWS CLI calls `account:deploy` makes, in order (the `cdk` ones run from `platform/accounts/`):
+
+```sh
+aws sts get-caller-identity --profile <p> --output json
+aws cloudformation describe-stacks --profile <p> --region <region> --output json   # read-only
+pnpm exec cdk synth --app "node main.ts" --context account=<name> --output cdk.deploy/<name> --profile <p> --quiet
+pnpm exec cdk diff --app cdk.deploy/<name> --profile <p> <stacks>
+pnpm exec cdk deploy --app cdk.deploy/<name> --profile <p> --require-approval broadening <stacks>
+# devops only, then, from platform/pipelines/:
+aws cloudformation describe-stacks --profile <p> --region <region> --output json   # read-only
+pnpm exec cdk synth --app "node main.ts" --output cdk.deploy/devops --profile <p> --quiet
+pnpm exec cdk diff --app cdk.deploy/devops --profile <p> <pipeline stacks>
+pnpm exec cdk deploy --app cdk.deploy/devops --profile <p> --require-approval broadening <pipeline stacks>
+```
+
+**Deployment record.** After a successful `cdk deploy`, the command appends one tab-separated
+line to `.launchway/deployments.local.log` (ignored by git): the time (UTC), the account name,
+ID and region, the commit, whether the tree had uncommitted changes (`dirty`), whether it was a
+clean `main` equal to `origin/main` (`reviewed`), and the CloudFormation stack names. It is a
+local note for the person who deployed; nothing in the templates or tags changes.
+
+**Finding the AWS profile.** Only the AWS config file is read (`~/.aws/config`, or
+`AWS_CONFIG_FILE`), never credentials or caches. A profile's account comes from `role_arn`
+(role profiles, including those with `source_profile`) or `sso_account_id` (IAM Identity
+Center). If no profile names the account, the profiles without an account in the file are
+checked with `aws sts get-caller-identity`. When several match, the command asks once and
+remembers the answer in `.launchway/profiles.local.json` (ignored by git; delete an entry to be
+asked again). Profile names are never written to tracked files. Child programs run without
+`AWS_PROFILE` and static key variables, so they use exactly the profile that was checked.
+
+`pnpm test platform-accounts` checks this repository's own accounts: their stacks, the GitHub
+role's subject and the address plan.
+
+The CDK CLI is the `aws-cdk` package from the catalog (`pnpm exec cdk`). `pnpm test
+@launchway/accounts` runs the flows in `node_modules/@launchway/accounts/scripts/*.test.ts` with a fake command runner and fixture
+config files in `node_modules/@launchway/platform-shared/fixtures/`: no AWS call, no real `~/.aws` file. The profile lookup
+itself lives in `@launchway/platform-shared` (`node_modules/@launchway/platform-shared/src/aws-profiles.ts`), so other
+platform tools can use it; `pnpm test @launchway/platform-shared` runs its tests.
+
+## Turning a module off
+
+Switching a security module off in `platform/config/environments.ts` and running
+`pnpm account:deploy <account>` removes its stack from the synthesis, but **does not delete the
+deployed stack**: it keeps running, and costing, until a person removes it. The deploy lists every
+deployed `platform-*` stack that is no longer in the config, with this warning and the commands
+below, before it asks. It never deletes anything itself, because deleting is irreversible.
+
+To remove a stack the config no longer has (`<name>` is its CloudFormation name, such as
+`platform-guardduty`):
+
+1. **WAF only, first:** turn off the projects' WAF switch for that environment and let the
+   projects' pipelines redeploy them, so no API is attached to the web ACL any more. AWS
+   refuses to delete a web ACL that is still attached to an API.
+2. Turn off termination protection, which every account stack has:
+
+   ```sh
+   aws cloudformation update-termination-protection --no-enable-termination-protection \
+     --stack-name <name> --profile <p> --region <region>
+   ```
+
+3. Delete the stack:
+
+   ```sh
+   aws cloudformation delete-stack --stack-name <name> --profile <p> --region <region>
+   ```
+
+4. Resources the stack retains stay after the delete, and keep their (small) cost: the
+   CloudTrail and AWS Config buckets and the log groups. Delete them by hand if they are no
+   longer wanted; keeping the logs for a while is usually wise.
+
+Like the deploy, this is done by a person from a laptop, never by an agent or a pipeline
+(AGENTS.md, hard rule 1).

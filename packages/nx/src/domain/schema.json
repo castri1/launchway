@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "LaunchwayDomain",
+  "title": "New domain",
+  "description": "Creates domains/<name>: its agent guide (AGENTS.md, CLAUDE.md), its event contracts (libs/contracts: JSON Schemas with generated TypeScript and Python types, no events yet) and its shared infra (infra/: feature flags in AppConfig, empty flags.json, its own pipeline). Also adds the contracts and infra to the root tsconfig.json, the Python contracts to the uv workspace and uv.lock, and a CODEOWNERS line. Run as `pnpm new domain <name>`.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "The domain name in kebab-case, such as billing. It becomes the folder domains/<name>, the npm scope @<name>/…, the Python prefix <name>_ and the infra pipeline <name>-infra.",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "$default": { "$source": "argv", "index": 0 },
+      "x-prompt": "Domain name (kebab-case, such as billing)?"
+    },
+    "owners": {
+      "type": "string",
+      "description": "CODEOWNERS owners of domains/<name>/, separated by spaces, such as \"@acme/billing\". Default: the owners of /platform/ in .github/CODEOWNERS."
+    }
+  },
+  "required": ["name"],
+  "additionalProperties": false
+}

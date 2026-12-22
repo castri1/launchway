@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "LaunchwayPreset",
+  "title": "New Launchway repository",
+  "description": "Writes a whole new Launchway repository into an empty folder (where create-launchway has put only package.json and pnpm-workspace.yaml): the root files, platform/config rendered from the answers, the platform apps, the agent setup (AGENTS.md, CLAUDE.md, .claude/, .mcp.json), Launchway's documentation in docs/launchway/, and with example: true the orders example, through the domain, event and project generators. Then installs (pnpm, uv), formats and writes the knowledge catalog. Refuses a folder that already holds files it would write. Run by create-launchway as `nx g @launchway/nx:preset --answers=<file> --no-interactive`.",
+  "type": "object",
+  "properties": {
+    "answers": {
+      "type": "string",
+      "description": "Path to a JSON file with the answers (`LaunchwayAnswers` in @launchway/config): name, region, github, devops, environments, codeowners and optionally example. A relative path is read from the current folder."
+    }
+  },
+  "required": ["answers"],
+  "additionalProperties": true
+}

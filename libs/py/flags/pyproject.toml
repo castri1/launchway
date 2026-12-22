@@ -1,0 +1,12 @@
+[project]
+name = "launchway-flags"
+version = "0.0.0"
+description = "Reads Launchway feature flags from AWS AppConfig at runtime."
+requires-python = ">=3.15"
+dependencies = [
+  "boto3>=1.45,<2",
+]
+
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"

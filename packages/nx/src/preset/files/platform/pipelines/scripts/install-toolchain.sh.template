@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Installs the toolchain of a pipeline build in CodeBuild (Amazon Linux 2023, aarch64) into
+# /opt/launchway, run from the folder that holds `.node-version`:
+#
+#   bash install-toolchain.sh all    # Node.js, pnpm and uv: the Build action, from the repository root
+#   bash install-toolchain.sh node   # Node.js only: the deploy actions, from the build output
+#
+# Then: export PATH="/opt/launchway/bin:/opt/launchway/node/bin:$PATH"
+#
+# Every download is checked against a checksum pinned below before it is unpacked, and nothing
+# is installed if one differs:
+#
+# - Node.js: the exact version in `.node-version` (the same file GitHub Actions' setup-node
+#   reads), with its SHA256 from NODE_SHA256.
+# - pnpm: the exact version in the root package.json `packageManager`, from the npm registry: the
+#   `pnpm` package and its native Linux arm64 binary (`@pnpm/exe.linux-arm64`), each with its
+#   SHA512 from PNPM_SHA512 and PNPM_EXE_SHA512. The binary is placed over the package's bin
+#   files, which is what pnpm's own install script does on Linux. If `packageManager` carries a
+#   `+sha512.<hex>` hash, it must equal PNPM_SHA512.
+# - uv: the pinned UV_VERSION, with its SHA256. Python itself comes from uv, at the version in
+#   `.python-version` (`uv python install`, in the buildspec).
+#
+# To update Node.js or pnpm: change `.node-version` or `packageManager`, and add the new version's
+# line to the tables below (a test fails until the tables have the versions those files name).
+#   Node.js: https://nodejs.org/dist/v<version>/SHASUMS256.txt, node-v<version>-linux-arm64.tar.gz
+#   pnpm:    the `dist.integrity` (base64 SHA512) of https://registry.npmjs.org/pnpm/<version> and of
+#            https://registry.npmjs.org/@pnpm%2Fexe.linux-arm64/<version>, as hex:
+#            echo '<base64>' | base64 -d | od -An -tx1 | tr -d ' \n'
+#   uv:      https://github.com/astral-sh/uv/releases/download/<version>/uv-aarch64-unknown-linux-gnu.tar.gz.sha256
+# Pick a release at least 3 days old, like every other dependency.
+set -euo pipefail
+
+declare -A NODE_SHA256=(
+  [26.15.1]=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5
+)
+declare -A PNPM_SHA512=(
+  [12.30.1]=d097715d3b7b03933428fe0674dbcebd8feba73d08a05d9e0280138846b4aefecf56d8bf809fca0cd7e7362f28e16cb5fdd5fcd9effd5b44269da9895d4ac7a9
+)
+declare -A PNPM_EXE_SHA512=(
+  [12.30.1]=dd28802b2e83e3e16cee3cb7c4d21d2f56edd4083d0c3f0ae45181844579a2e3195c9f1705c04476a66b772a70a14debe7c9bf9ddf6acbda5191a3309daa5e46
+)
+UV_VERSION="0.14.0"
+UV_SHA256_LINUX_ARM64="8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+
+PREFIX="/opt/launchway"
+what="${1:-all}"
+
+fail() {
+  echo "install-toolchain: $*" >&2
+  exit 1
+}
+
+case "$what" in all | node) ;; *) fail "usage: install-toolchain.sh [all|node]" ;; esac
+[ "$(uname -s)/$(uname -m)" = "Linux/aarch64" ] ||
+  fail "only Linux aarch64 is pinned here (CodeBuild ARM); this is $(uname -s)/$(uname -m)."
+[ -f .node-version ] || fail "no .node-version in $(pwd)."
+
+node_version="$(tr -d ' \r\n' <.node-version)"
+node_version="${node_version#v}"
+[[ "$node_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+  fail ".node-version says \"${node_version}\"; it must name an exact version, such as 26.15.1."
+node_sha256="${NODE_SHA256[$node_version]:-}"
+[ -n "$node_sha256" ] ||
+  fail ".node-version says ${node_version}, which has no pinned SHA256 here. Add it to NODE_SHA256 in this script."
+
+work_dir="$(mktemp -d)"
+trap 'rm -rf "$work_dir"' EXIT
+
+# Downloads a URL into the work folder and checks its checksum (sha256 or sha512); prints the
+# file path.
+fetch() {
+  local url="$1" algorithm="$2" expected="$3" file actual
+  file="${work_dir}/$(basename "$url")"
+  curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+    --output "$file" "$url"
+  actual="$("${algorithm}sum" "$file" | cut -d ' ' -f 1)"
+  if [ "$actual" != "$expected" ]; then
+    echo "install-toolchain: ${algorithm} mismatch for ${url}" >&2
+    echo "  expected ${expected}" >&2
+    echo "  actual   ${actual}" >&2
+    fail "the download is not the pinned release. Nothing more was installed."
+  fi
+  echo "$file"
+}
+
+mkdir -p "${PREFIX}/bin" "${PREFIX}/node"
+
+node_archive="$(fetch "https://nodejs.org/dist/v${node_version}/node-v${node_version}-linux-arm64.tar.gz" sha256 "$node_sha256")"
+tar -xzf "$node_archive" -C "${PREFIX}/node" --strip-components 1
+export PATH="${PREFIX}/bin:${PREFIX}/node/bin:${PATH}"
+echo "install-toolchain: Node.js $(node --version)"
+
+if [ "$what" = "all" ]; then
+  # `pnpm@<version>`, optionally followed by `+<algorithm>.<hex>` (Corepack's format).
+  manager="$(node -p 'require("./package.json").packageManager ?? ""')"
+  [[ "$manager" == pnpm@* ]] ||
+    fail "the root package.json packageManager is \"${manager}\", not pnpm@<version>."
+  pnpm_version="${manager#pnpm@}"
+  manager_hash=""
+  if [[ "$pnpm_version" == *+* ]]; then
+    manager_hash="${pnpm_version#*+}"
+    pnpm_version="${pnpm_version%%+*}"
+  fi
+  [[ "$pnpm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    fail "the root package.json packageManager is \"${manager}\": its version must be exact, such as pnpm@12.30.1."
+  pnpm_sha512="${PNPM_SHA512[$pnpm_version]:-}"
+  pnpm_exe_sha512="${PNPM_EXE_SHA512[$pnpm_version]:-}"
+  [ -n "$pnpm_sha512" ] && [ -n "$pnpm_exe_sha512" ] ||
+    fail "packageManager names pnpm ${pnpm_version}, which has no pinned SHA512 here. Add it to PNPM_SHA512 and PNPM_EXE_SHA512 in this script."
+  case "$manager_hash" in
+    "") ;;
+    sha512.*)
+      [ "${manager_hash#sha512.}" = "$pnpm_sha512" ] ||
+        fail "packageManager's sha512 for pnpm ${pnpm_version} differs from PNPM_SHA512 here; one of them is wrong."
+      ;;
+    *) echo "install-toolchain: packageManager's ${manager_hash%%.*} hash is not compared; PNPM_SHA512 is." ;;
+  esac
+
+  pnpm_archive="$(fetch "https://registry.npmjs.org/pnpm/-/pnpm-${pnpm_version}.tgz" sha512 "$pnpm_sha512")"
+  pnpm_exe_archive="$(fetch "https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-${pnpm_version}.tgz" sha512 "$pnpm_exe_sha512")"
+  mkdir -p "${PREFIX}/pnpm" "${work_dir}/pnpm-exe"
+  tar -xzf "$pnpm_archive" -C "${PREFIX}/pnpm" --strip-components 1
+  tar -xzf "$pnpm_exe_archive" -C "${work_dir}/pnpm-exe" --strip-components 1
+  for bin in pnpm pn pnpx pnx; do
+    install -m 0755 "${work_dir}/pnpm-exe/pnpm" "${PREFIX}/pnpm/${bin}"
+    ln -sf "${PREFIX}/pnpm/${bin}" "${PREFIX}/bin/${bin}"
+  done
+  echo "install-toolchain: pnpm $(pnpm --version)"
+
+  uv_archive="$(fetch "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-aarch64-unknown-linux-gnu.tar.gz" sha256 "$UV_SHA256_LINUX_ARM64")"
+  tar -xzf "$uv_archive" -C "${PREFIX}/bin" --strip-components 1
+  echo "install-toolchain: $(uv --version)"
+fi

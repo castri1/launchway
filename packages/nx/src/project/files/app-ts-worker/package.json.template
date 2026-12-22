@@ -1,0 +1,33 @@
+{
+  "name": "@<%= domain %>/<%= project %>",
+  "version": "0.0.0",
+  "private": true,
+  "description": "<%= project %> app: handles <%= event.name %> events from its queue.",
+  "type": "module",
+  "nx": {
+    "name": "<%= project %>",
+    "tags": [
+      "domain:<%= domain %>",
+      "type:project"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "<%= event.contractsPackage %>": "workspace:*",
+    "ajv": "catalog:",
+    "ajv-formats": "catalog:"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,66 @@
+# <%= domain %> domain
+
+Read the root [`AGENTS.md`](../../AGENTS.md) first. This file adds what is specific to `<%= domain %>`.
+
+## What it does
+
+<%= domain %>: describe here, in a few sentences, what this domain does for the business and the
+words it uses (its vocabulary). Agents read this before changing anything in the domain.
+
+| Project | What it does |
+|---|---|
+| [`<%= infraProject %>`](infra/README.md) (`infra/`, CDK only) | What the whole domain shares: its feature flags in AWS AppConfig |
+| None yet | Add one with `pnpm new project <%= domain %> <name> --kind api\|worker --lang ts\|python` |
+
+Routes, functions, tables, queues, subscriptions, suppressed checks and dependencies are in the
+generated catalog, not here: ask the `launchway` MCP server (`describe_project <project>`) or
+read `docs/catalog/catalog.json` (`pnpm knowledge` regenerates it).
+
+## Contracts (`libs/contracts`)
+
+- `events/<event>.schema.json` is the source of truth for each event's `detail`. Add an event
+  with `pnpm new event <%= domain %> <EventName> --producer <project>`. The TypeScript types
+  (`src/generated/`) and the Python models (`python/src/<%= contractsModule %>/generated/`) are
+  generated from it, with the schema itself as a TypeScript constant (`<eventName>Schema`) for
+  validating at runtime: after changing a schema, run `pnpm nx run <%= contractsPackage %>:generate`.
+  The package's tests fail if the generated files are stale.
+- Each schema also states where the event travels: `x-launchway-source`
+  (`<%= domain %>.<project>`, the publishing project) and `x-launchway-detail-type` (the event
+  name). The generated code turns them into constants (`<EVENT_NAME>` in TypeScript,
+  `<EVENT_NAME>_SOURCE` and `<EVENT_NAME>_DETAIL_TYPE` in Python); publishers and subscriptions
+  use those, never string literals.
+- The generated Python models are strict (`"1250"`, `1250.0` or `true` is not an integer), so
+  consumers in any domain parse events from their JSON text with `Model.model_validate_json`,
+  never from a decoded dict with `model_validate`.
+- Other domains may import `libs/contracts` and nothing else from `<%= domain %>`.
+
+## Who consumes its events
+
+Run `find_event <EventName>` on the `launchway` MCP server (or look at `edges` in the catalog).
+A producer never knows its consumers, so check this before changing an event.
+
+## Feature flags
+
+- The domain's flags and their value per environment are in `infra/flags.json`;
+  `<%= infraProject %>` deploys them to AppConfig. Turn a flag on or off with a pull request that
+  changes that file (prod goes through the pipeline's approval); never in the AppConfig console,
+  whose changes the next deployment replaces. See [`infra/README.md`](infra/README.md).
+- A function reads them with `DomainFlags.fromDomain(stack, "<%= domain %>").grantRead(fn)` in its
+  infra and `isEnabled("<flag>")` (`@launchway/flags`) or `is_enabled("<flag>")`
+  (`launchway_flags`) in its code. A new flag starts off everywhere; code must work with it off,
+  and with AppConfig unreachable (the reader then answers false or the last known value).
+
+## Rules for this domain
+
+- **Event schemas are additive only** once merged. Add optional properties; never remove, rename
+  or retype a property, make an optional one required, or narrow what is allowed. If the meaning
+  changes, publish a new event and retire the old one once nothing consumes it.
+  `pnpm check:contracts` rejects breaking changes to schemas and to `openapi.yaml` files.
+- **Provider first, consumers later.** Add a field and publish it in one pull request; consumers
+  start reading it in a later one (design.md section 6).
+- **Each project keeps its own data.** Other projects get it through an API or an event.
+- **Consumers are idempotent.** Events can arrive more than once; give every event a stable,
+  unique ID and ignore duplicates.
+- **Validate at both ends.** Handlers validate what they receive even when API Gateway already
+  did, and validate an event against its schema before publishing it.
+- **No customer data in logs.** Log IDs only.

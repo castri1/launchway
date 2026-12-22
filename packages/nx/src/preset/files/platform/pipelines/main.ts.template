@@ -1,0 +1,7 @@
+// The pipelines app: one `pipeline-<unit>` stack per deploy unit, all in the devops account.
+// `pnpm synth platform-pipelines` writes them to cdk.out/. A person deploys it once with
+// `pnpm account:deploy devops`; after that, its own pipeline updates it.
+import { pipelinesApp } from "@launchway/pipelines";
+import { config, findRepoRoot } from "@platform/config";
+
+pipelinesApp({ config, repoRoot: findRepoRoot(import.meta.dirname) }).app.synth();

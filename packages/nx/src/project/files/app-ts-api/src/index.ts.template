@@ -1,0 +1,7 @@
+// The Lambda bundle of <%= project %>: every function uses this entry and picks its handler by
+// export name (infra/src/stack.ts). Add a route: a handler file, an export here, a function and
+// addRoute() in the infra, and the operation in openapi.yaml.
+import { handler as getHealthHandler } from "./get-health.ts";
+import { withCors } from "./http.ts";
+
+export const getHealth = withCors(getHealthHandler);

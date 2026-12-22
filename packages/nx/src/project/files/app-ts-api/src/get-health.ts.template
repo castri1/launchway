@@ -1,0 +1,8 @@
+// GET /<%= basePath %>/health: answers 200 while the API and its function work. Like every route,
+// it requires IAM authorization (SigV4).
+import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
+import { json } from "./http.ts";
+
+export async function handler(_event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
+  return json(200, { status: "ok" });
+}

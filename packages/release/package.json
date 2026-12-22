@@ -1,0 +1,86 @@
+{
+  "name": "@launchway/release",
+  "version": "0.0.0",
+  "description": "Release tooling: which deploy units a commit affects, starting their pipelines from GitHub Actions, how far a commit has got (pnpm release:status), answering approvals from the terminal (pnpm release:approve), and what each pipeline step runs on, takes and costs (pnpm release:compute).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/castri1/launchway.git",
+    "directory": "packages/release"
+  },
+  "homepage": "https://github.com/castri1/launchway/tree/main/packages/release#readme",
+  "bugs": {
+    "url": "https://github.com/castri1/launchway/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "launchway-release": "./src/bin/launchway-release.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      "./package.json": "./package.json"
+    },
+    "bin": {
+      "launchway-release": "./dist/bin/launchway-release.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!**/*.test.ts",
+    "!src/test-fixtures.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "nx": {
+    "tags": [
+      "scope:launchway",
+      "type:tool"
+    ],
+    "targets": {
+      "lint": {
+        "command": "biome lint {projectRoot}",
+        "cache": true,
+        "inputs": [
+          "default",
+          "{workspaceRoot}/biome.json"
+        ]
+      },
+      "build": {
+        "command": "rm -rf dist && tsc -p tsconfig.build.json && node ../../dev/copy-assets.ts",
+        "options": {
+          "cwd": "{projectRoot}"
+        },
+        "cache": true,
+        "inputs": [
+          "production",
+          "^production",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{workspaceRoot}/dev/copy-assets.ts"
+        ],
+        "outputs": [
+          "{projectRoot}/dist"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@aws-sdk/client-codepipeline": "catalog:",
+    "@launchway/config": "catalog:",
+    "@launchway/platform-shared": "catalog:"
+  },
+  "devDependencies": {
+    "@launchway/nx": "catalog:",
+    "@nx/devkit": "catalog:",
+    "aws-sdk-client-mock": "catalog:",
+    "vitest": "catalog:",
+    "yaml": "catalog:"
+  }
+}

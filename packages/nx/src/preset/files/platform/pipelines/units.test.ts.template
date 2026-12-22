@@ -1,0 +1,22 @@
+// This repository's deploy units. Their names are the names of real pipelines in the devops
+// account: renaming one replaces its pipeline.
+import { findDeployUnits } from "@launchway/platform-shared";
+import { findRepoRoot } from "@platform/config";
+import { describe, expect, it } from "vitest";
+
+const REPO_ROOT = findRepoRoot(import.meta.dirname);
+
+describe("this repository's deploy units", () => {
+  it("include this app, platform-pipelines, at platform/pipelines", () => {
+    expect(findDeployUnits(REPO_ROOT).find((unit) => unit.kind === "pipelines")).toEqual({
+      name: "platform-pipelines",
+      root: "platform/pipelines",
+      kind: "pipelines",
+    });
+  });
+
+  it("never include the account setup, which a person deploys", () => {
+    const units = findDeployUnits(REPO_ROOT);
+    expect(units.some((unit) => unit.root.startsWith("platform/accounts"))).toBe(false);
+  });
+});

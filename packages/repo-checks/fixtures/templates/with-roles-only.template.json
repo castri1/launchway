@@ -1,0 +1,26 @@
+{
+  "Metadata": { "Launchway::Checks": ["AwsSolutions", "Launchway", "LaunchwaySuppressions"] },
+  "Description": "Fixture: a stack with a role, a group and a managed policy, which are allowed.",
+  "Resources": {
+    "WorkerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "Service": "lambda.amazonaws.com" },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        }
+      }
+    },
+    "Readers": { "Type": "AWS::IAM::Group", "Properties": {} },
+    "ReadPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": { "PolicyDocument": { "Version": "2012-10-17", "Statement": [] } }
+    }
+  }
+}

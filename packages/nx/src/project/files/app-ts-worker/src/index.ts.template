@@ -1,0 +1,82 @@
+// The <%= project %> worker: its queue receives <%= event.name %> from the platform bus (the
+// subscription in infra/src/stack.ts), and this handler processes each SQS batch. Only the
+// failed messages are reported, so only they are retried; after three attempts a message moves
+// to the dead-letter queue, which has an alarm.
+import {
+  <%= event.constant %>,
+  type <%= event.name %>,
+  <%= event.camel %>Schema,
+} from "<%= event.contractsPackage %>";
+import type { SQSBatchItemFailure, SQSBatchResponse, SQSEvent } from "aws-lambda";
+import { validator } from "./validation.ts";
+
+const validate = validator<<%= event.name %>>(<%= event.camel %>Schema, "<%= event.name %>");
+
+export async function handler(event: SQSEvent): Promise<SQSBatchResponse> {
+  const batchItemFailures: SQSBatchItemFailure[] = [];
+  for (const record of event.Records) {
+    if (!(await processMessage(record.body, record.messageId))) {
+      batchItemFailures.push({ itemIdentifier: record.messageId });
+    }
+  }
+  return { batchItemFailures };
+}
+
+/**
+ * Handles every event in one SQS message: one event, or a JSON array of events. Every event is
+ * processed even if an earlier one fails; returns false if any failed, so the message is
+ * retried as a whole (which is safe: handling is idempotent).
+ */
+export async function processMessage(body: string, messageId: string): Promise<boolean> {
+  let messages: unknown[];
+  try {
+    const parsed: unknown = JSON.parse(body);
+    messages = Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    console.error("message is not JSON", { messageId });
+    return false;
+  }
+  let ok = true;
+  for (const message of messages) {
+    try {
+      await handle<%= event.name %>(read<%= event.name %>(message), messageId);
+    } catch (error) {
+      // The error names fields and rules, never values: the event may hold customer data.
+      console.error("event failed", { messageId, error: (error as Error).message });
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+/**
+ * Reads <%= event.name %> from one delivered event: its envelope (`detail-type`, `source`,
+ * `detail`), or a bare detail. The detail is validated against the contract.
+ */
+export function read<%= event.name %>(message: unknown): <%= event.name %> {
+  let detail = message;
+  if (typeof message === "object" && message !== null && "detail" in message) {
+    const envelope = message as Record<string, unknown>;
+    const detailType = envelope["detail-type"];
+    if (detailType !== undefined && detailType !== <%= event.constant %>.detailType) {
+      throw new Error(`expected ${<%= event.constant %>.detailType}, got ${String(detailType)}`);
+    }
+    const source = envelope.source;
+    if (source !== undefined && source !== <%= event.constant %>.source) {
+      throw new Error(`expected source ${<%= event.constant %>.source}, got ${String(source)}`);
+    }
+    detail = typeof envelope.detail === "string" ? JSON.parse(envelope.detail) : envelope.detail;
+  }
+  const result = validate(detail);
+  if (!result.ok) throw new Error(`invalid <%= event.name %>: ${result.problems.join("; ")}`);
+  return result.value;
+}
+
+/**
+ * The work for one event. It must be idempotent: the same event can arrive more than once.
+ * Grant the function what it needs here in infra/src/stack.ts, with the resources' grant…
+ * methods. Log IDs only, never customer data.
+ */
+export async function handle<%= event.name %>(_event: <%= event.name %>, messageId: string): Promise<void> {
+  console.info("<%= event.name %> handled", { messageId });
+}
