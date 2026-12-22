@@ -18,6 +18,7 @@
     "check:packages": "biome lint dev && tsc -p dev/tsconfig.json && node --test \"dev/**/*.test.ts\" && node dev/check-packages.ts",
     "e2e": "node dev/e2e/run.ts",
     "packages:version": "node dev/release/version.ts",
+    "packages:release": "node dev/release/release.ts",
     "lint": "launchway-run lint",
     "typecheck": "launchway-run typecheck",
     "test": "launchway-run test",

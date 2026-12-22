@@ -12,6 +12,20 @@ npmjs unless it runs in `publish.yml` for a `v*` tag, with provenance.
 
 ## Releasing a version
 
+`pnpm packages:release` runs each step below for you, in a terminal (`setup`, `tag` and `approve`
+are for a person: they ask before acting and refuse to run under an agent):
+
+```bash
+pnpm packages:release setup            # once: every package exists and trusts publish.yml
+pnpm packages:release prepare 0.1.0    # the version pull request; merge it when CI passes
+git switch main && git pull
+pnpm packages:release tag              # checks main and CI, then pushes v0.1.0
+pnpm packages:release approve          # once verify and scan pass: approve, watch, check npm
+pnpm packages:release status           # any time: each package's version on npm, and provenance
+```
+
+The steps it runs:
+
 1. **Version pull request.** On a branch from main:
 
    ```bash
@@ -75,11 +89,12 @@ publisher that has not published within 48 hours of being created.
    `@launchway/*` packages don't yet. Create each the way `create-launchway` was created: logged
    in as `castri1` (with 2FA, npm 11.15 or later), in an empty folder with only a
    `package.json` such as `{ "name": "@launchway/common", "version": "0.0.0-placeholder.0",
-   "license": "MIT" }`, run `npm stage publish --access public`. npm creates the package with
+   "license": "MIT" }`, run `npm stage publish --access public --tag placeholder` (npm needs a
+   dist-tag for a prerelease version). npm creates the package with
    the public placeholder `0.0.0-stage`; the staged version itself stays private until someone
    approves it. Never approve it; reject it (`npm stage reject <id>` or on npmjs.com) after the
    first real release, once you have seen that the package keeps existing. Check each with
-   `npm view <package> versions`. The packages: `accounts`, `cdk-patterns`, `common`, `config`,
+   `npm view <package> versions`, or `pnpm packages:release status`. The packages: `accounts`, `cdk-patterns`, `common`, `config`,
    `flags`, `knowledge`, `nx`, `pipelines`, `platform-shared`, `release`, `repo-checks`. The
    scope `@launchway` belongs to the npm organization `launchway`.
 5. **Add a trusted publisher to each of the twelve packages** (npmjs.com → the package →
@@ -94,8 +109,8 @@ publisher that has not published within 48 hours of being created.
    | Allowed actions | also allow publishing directly with `npm publish` |
 
    New configurations only allow staged publishing unless direct publishing is ticked, and the
-   workflow publishes directly. The same from a terminal, for each package (npm 11.15 or later,
-   2FA):
+   workflow publishes directly. `pnpm packages:release setup` does this for every package that
+   lacks it, and checks the result. By hand, for each package (npm 11.15 or later, 2FA):
 
    ```bash
    npm trust github <package> --file publish.yml --repo castri1/launchway --env npm --allow-publish
@@ -117,6 +132,7 @@ again for the new name, and `repository` in the root `package.json` changed, sin
 | `version.ts`, `versions.ts` | `pnpm packages:version`; the version rules (semver, above 0.0.0, lockstep) |
 | `pack.ts` | Builds and packs every package with `pnpm pack` into a folder (as `pnpm check:packages` does) and scans the tarballs with the general rules; never reads `LAUNCHWAY_PRIVATE_VALUES` |
 | `scan.ts` | `--tarballs <dir>`: scans the tarballs with the general rules, plus `LAUNCHWAY_PRIVATE_VALUES` when it is set (`../private-values.ts`, `../tarball.ts`; Node.js built-ins only), in publish.yml's `scan` job |
+| `release.ts` | `pnpm packages:release`: the owner's steps above (`setup`, `prepare`, `tag`, `approve`, `status`), with npm, git and gh |
 | `publish.ts` | `check-tag <tag>`; `publish --tarballs <dir> --registry <url> [--provenance]`: `pnpm publish <tarball>` for each, dependencies first, skipping versions already published as the same tarball and refusing any published as another |
 | `.github/workflows/publish.yml` | The three jobs above |
 
