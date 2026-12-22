@@ -51,6 +51,7 @@ Run everything from the repository root.
 | `node dev/try-preset.ts [--case plain\|example]` | Creates a repository from the packed tarballs, without a registry, and runs its `pnpm check` |
 | `node dev/try-update.ts` | Tries `pnpm launchway update` between two locally published versions |
 | `pnpm packages:version <version>` | Sets every package to a new version, for the version pull request (`dev/release/README.md`) |
+| `pnpm packages:release status`, `pnpm packages:release prepare <version>` | Each package's versions on npm; opens the version pull request. Its `setup`, `tag` and `approve` are for a person only: agents never run them |
 | `pnpm lint`, `pnpm typecheck`, `pnpm test [project]` | Biome and Ruff; `tsc` and Pyright; Vitest and pytest |
 | `pnpm format` | Rewrites files with Biome and Ruff formatting |
 
