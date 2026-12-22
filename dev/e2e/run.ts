@@ -135,7 +135,9 @@ async function main(): Promise<number> {
 
   const started = Date.now();
   const run = runId();
-  const work = mkdtempSync(path.join(tmpdir(), "launchway-e2e-"));
+  // On a CI machine the OS temp folder (/tmp) is shared with other users, and `nx migrate`
+  // refuses to install under it: use the runner's own temp folder when there is one.
+  const work = mkdtempSync(path.join(process.env.RUNNER_TEMP || tmpdir(), "launchway-e2e-"));
   const logFile = path.resolve(values.log ?? path.join(work, "e2e.log"));
   setLogFile(logFile);
   say(`e2e: work folder ${work}`);

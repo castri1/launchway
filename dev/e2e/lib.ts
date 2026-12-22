@@ -273,6 +273,12 @@ export interface IsolatedHome {
   readonly home: string;
   readonly awsConfig: string;
   readonly awsCredentials: string;
+  /**
+   * The commands' temp folder (TMPDIR), closed to other users: `nx migrate` installs only into a
+   * folder whose ancestors no other user can write to, which the shared /tmp of a Linux CI
+   * machine is not.
+   */
+  readonly tmp: string;
 }
 
 /**
@@ -282,6 +288,8 @@ export interface IsolatedHome {
 export function createHome(dir: string): IsolatedHome {
   const home = path.join(dir, "home");
   mkdirSync(path.join(home, ".aws"), { recursive: true });
+  const tmp = path.join(dir, "tmp");
+  mkdirSync(tmp, { mode: 0o700 });
   writeFileSync(
     path.join(home, ".gitconfig"),
     "[user]\n\tname = Launchway e2e\n\temail = e2e@example.net\n[init]\n\tdefaultBranch = main\n",
@@ -319,7 +327,7 @@ export function createHome(dir: string): IsolatedHome {
   );
   const awsCredentials = path.join(home, ".aws", "credentials");
   writeFileSync(awsCredentials, "");
-  return { home, awsConfig, awsCredentials };
+  return { home, awsConfig, awsCredentials, tmp };
 }
 
 export interface ToolDirs {
@@ -348,6 +356,9 @@ export function scenarioEnv(
     CI: "true",
     HOME: home.home,
     USERPROFILE: home.home,
+    TMPDIR: home.tmp,
+    TMP: home.tmp,
+    TEMP: home.tmp,
     GIT_CONFIG_GLOBAL: path.join(home.home, ".gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
     // pnpm reads pnpm_config_*; npm and npx read npm_config_*.
