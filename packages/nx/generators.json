@@ -1,6 +1,6 @@
 {
   "name": "@launchway/nx",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "generators": {
     "domain": {
       "factory": "./dist/domain/generator",

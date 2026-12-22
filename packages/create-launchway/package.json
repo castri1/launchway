@@ -1,6 +1,6 @@
 {
   "name": "create-launchway",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Creates a new Launchway repository: asks the few questions only you can answer (environments, AWS accounts, region, GitHub repository, code owners, alert emails), shows what costs money, and writes a repository that passes its checks from the first commit. Works without prompts (flags or an answers file) and has a dry run.",
   "license": "MIT",
   "repository": {

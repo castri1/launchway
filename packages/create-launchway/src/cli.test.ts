@@ -13,7 +13,7 @@ import {
   signsInTo,
   tempDir,
 } from "./test-helpers.ts";
-import { ownVersion } from "./versions.ts";
+import { NX_VERSION, ownVersion } from "./versions.ts";
 
 /** AWS answers for the fixture's profiles, and no gh. */
 function aws(overrides: Record<string, Reply> = {}) {
@@ -562,7 +562,7 @@ describe("--dry-run", () => {
     const target = path.join(cwd, "acme-platform");
     for (const line of [
       `Dry run: nothing was written. In ${target}, create-launchway would:`,
-      "  3. run: pnpm add -D nx@24.1.1 @launchway/nx@0.0.0   (registry: http://localhost:4873/)",
+      `  3. run: pnpm add -D nx@${NX_VERSION} @launchway/nx@${ownVersion()}   (registry: http://localhost:4873/)`,
       `  ${path.join(target, "package.json")}:`,
       `  ${path.join(target, "pnpm-workspace.yaml")}:`,
       `  ${path.join(target, ".launchway", "profiles.local.json")}:`,
