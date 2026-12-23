@@ -1,6 +1,6 @@
 {
   "name": "@launchway/flags",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Reads a domain's feature flags from AWS AppConfig in Lambda functions: isEnabled(name).",
   "license": "MIT",
   "repository": {

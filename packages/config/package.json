@@ -1,6 +1,6 @@
 {
   "name": "@launchway/config",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The types and checks of a Launchway repository's config (accounts, environments, pipelines), defineConfig(), and finding a repository's root and config from the current folder.",
   "license": "MIT",
   "repository": {

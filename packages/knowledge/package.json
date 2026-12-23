@@ -1,6 +1,6 @@
 {
   "name": "@launchway/knowledge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Knowledge model: generates docs/catalog from the code and serves it to agents through a local MCP server.",
   "license": "MIT",
   "repository": {
