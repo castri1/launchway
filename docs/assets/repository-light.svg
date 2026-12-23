@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="604" viewBox="0 0 1280 604" role="img" aria-labelledby="lwrepo-title">
+  <title id="lwrepo-title">A Launchway repository: domains hold projects, each with an app and CDK infrastructure; platform holds the config, account setup and pipelines; libs holds shared code; Launchway's packages come from npm.</title>
+  <defs>
+    <linearGradient id="lwrepo-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f4f6fb"/>
+    </linearGradient>
+    <radialGradient id="lwrepo-glow" cx="1100" cy="80" r="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    
+    <pattern id="lwrepo-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.1" fill="#8c96a8" fill-opacity="0.22"/>
+    </pattern>
+    <marker id="lwrepo-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#9aa5b8"/>
+    </marker>
+    <linearGradient id="lwrepo-band" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4f7bff"/>
+      <stop offset="0.6" stop-color="#9b5cff"/>
+      <stop offset="1" stop-color="#ff8a4c"/>
+    </linearGradient>
+  </defs>
+  
+  <rect x="0.5" y="0.5" width="1279" height="603" rx="24" fill="url(#lwrepo-bg)" stroke="#d8dee8"/>
+  <rect x="0.5" y="0.5" width="1279" height="603" rx="24" fill="url(#lwrepo-dots)"/>
+  <text x="40" y="50" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="700" fill="#0f172a">my-platform/</text>
+  <text x="214" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#55607a">the repository create-launchway writes</text>
+  <rect x="40" y="76" width="700" height="344" rx="14" fill="#f6f8fc" stroke="#d5dbe6" stroke-width="1.5"/>
+  <text x="62" y="110" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="700" fill="#0f172a">domains/orders/</text>
+  <text x="718" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">a business area: its code, data and flags</text>
+  
+    <rect x="62" y="128" width="318" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="74" y="142" width="12" height="12" rx="3" fill="#14b8c4"/>
+    <text x="96" y="153.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">infra/</text>
+    <text x="366" y="153.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">domain resources, flags.json</text>
+  
+    <rect x="400" y="128" width="318" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="412" y="142" width="12" height="12" rx="3" fill="#d946ef"/>
+    <text x="434" y="153.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">libs/contracts/</text>
+    <text x="704" y="153.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">event schemas</text>
+  
+    <rect x="62" y="192" width="318" height="196" rx="14" fill="#ffffff" stroke="#d5dbe6" stroke-width="1.5"/>
+    <text x="82" y="224" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="400" fill="#55607a">projects/</text>
+    <text x="82" y="248" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="18" font-weight="700" fill="#0f172a">orders-api</text>
+    
+    <rect x="82" y="268" width="278" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="94" y="282" width="12" height="12" rx="3" fill="#4f7bff"/>
+    <text x="116" y="293.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">app/</text>
+    <text x="346" y="293.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">TypeScript</text>
+    
+    <rect x="82" y="318" width="278" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="94" y="332" width="12" height="12" rx="3" fill="#ff8a4c"/>
+    <text x="116" y="343.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">infra/</text>
+    <text x="346" y="343.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">TypeScript CDK</text>
+    <text x="82" y="378" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a"></text>
+  
+    <rect x="400" y="192" width="318" height="196" rx="14" fill="#ffffff" stroke="#d5dbe6" stroke-width="1.5"/>
+    <text x="420" y="224" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="400" fill="#55607a">projects/</text>
+    <text x="420" y="248" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="18" font-weight="700" fill="#0f172a">invoice-worker</text>
+    
+    <rect x="420" y="268" width="278" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="432" y="282" width="12" height="12" rx="3" fill="#22b07d"/>
+    <text x="454" y="293.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">app/</text>
+    <text x="684" y="293.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">Python</text>
+    
+    <rect x="420" y="318" width="278" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="432" y="332" width="12" height="12" rx="3" fill="#ff8a4c"/>
+    <text x="454" y="343.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">infra/</text>
+    <text x="684" y="343.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">TypeScript CDK</text>
+    <text x="420" y="378" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a"></text>
+  <text x="62" y="416" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a"></text>
+  
+    <g>
+      <rect x="82" y="376" width="278" height="1" fill="none"/>
+      <text x="82" y="376" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a">→ its own pipeline: orders-api-infra</text>
+    </g>
+  
+    <g>
+      <rect x="420" y="376" width="278" height="1" fill="none"/>
+      <text x="420" y="376" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a">→ its own pipeline: invoice-worker-infra</text>
+    </g>
+  <rect x="40" y="438" width="700" height="64" rx="14" fill="none" stroke="#d5dbe6" stroke-width="1.5" stroke-dasharray="6 6"/>
+  <text x="62" y="476" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="16" font-weight="600" fill="#55607a">domains/billing/ …</text>
+  <text x="718" y="476" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">other domains import only libs/contracts; data via APIs and events</text>
+  <rect x="768" y="76" width="472" height="210" rx="14" fill="#f6f8fc" stroke="#d5dbe6" stroke-width="1.5"/>
+  <text x="790" y="110" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="700" fill="#0f172a">platform/</text>
+  <text x="1218" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">the repository's own values</text>
+  
+    <rect x="790" y="128" width="428" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="802" y="142" width="12" height="12" rx="3" fill="#8b5cf6"/>
+    <text x="824" y="153.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">config/</text>
+    <text x="1204" y="153.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">accounts, stages, cost switches</text>
+  
+    <rect x="790" y="178" width="428" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="802" y="192" width="12" height="12" rx="3" fill="#8b5cf6"/>
+    <text x="824" y="203.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">accounts/</text>
+    <text x="1204" y="203.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">set up from a laptop by a person</text>
+  
+    <rect x="790" y="228" width="428" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="802" y="242" width="12" height="12" rx="3" fill="#8b5cf6"/>
+    <text x="824" y="253.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">pipelines/</text>
+    <text x="1204" y="253.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">one CodePipeline per deploy unit</text>
+  <rect x="768" y="304" width="472" height="116" rx="14" fill="#f6f8fc" stroke="#d5dbe6" stroke-width="1.5"/>
+  <text x="790" y="338" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="700" fill="#0f172a">libs/</text>
+  <text x="1218" y="338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a" text-anchor="end">shared by every domain</text>
+  
+    <rect x="790" y="356" width="208" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="802" y="370" width="12" height="12" rx="3" fill="#4f7bff"/>
+    <text x="824" y="381.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">ts/</text>
+    
+  
+    <rect x="1010" y="356" width="208" height="40" rx="10" fill="#eef1f8" stroke="#d9deea" stroke-width="1.5"/>
+    <rect x="1022" y="370" width="12" height="12" rx="3" fill="#22b07d"/>
+    <text x="1044" y="381.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#0f172a">py/</text>
+    
+  <rect x="768" y="438" width="472" height="64" rx="14" fill="none" stroke="#d5dbe6" stroke-width="1.5" stroke-dasharray="6 6"/>
+  <text x="790" y="476" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="15" font-weight="600" fill="#55607a">AGENTS.md · .mcp.json · docs/catalog/</text>
+  <rect x="40" y="536" width="1200" height="40" rx="10" fill="url(#lwrepo-band)" opacity="0.14"/>
+  <text x="60" y="561" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="700" fill="#5b4ff0">node_modules/@launchway/*</text>
+  <text x="296" y="561" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#55607a">cdk-patterns · config · accounts · pipelines · nx · knowledge · repo-checks · release · flags · common</text>
+</svg>
