@@ -28,17 +28,23 @@ and the risk of deploying different commits: more than the need justifies.
   environments that set it. Several can, and environments may come after production. When none
   sets it, the last environment is production, so repositories created before this change keep
   working without a migration.
-- **No silent move.** When no environment sets `production` and an environment named `prod` or
-  `production` comes before the last one, the config check fails and says to mark it. Without
-  that check, adding `dr` after prod in an older repository would make `dr` production.
+- **No silent move.** When no environment sets `production`, the config check fails, saying to
+  mark production, if an environment named `prod` or `production` comes before the last one, or
+  if an earlier environment has `approvalBefore` while the last one doesn't (0.1.0 and 0.2.0
+  wrote it only on production, so `staging → live → dr` means `dr` was added after `live`).
+  Without these checks, adding `dr` after production in an older repository would make `dr`
+  production. When some environment is marked, an environment named `prod` or `production`
+  must be marked too, or renamed.
 - **Approvals.** Production always needs one. `approvalBefore: true` adds one before any other
   environment, as before. New repositories write both `production: true` and
   `approvalBefore: true` on production, so production keeps its approval if one of the two is
   removed by mistake.
 - **The CLI.** The environment named `prod` or `production` is production without a question;
   otherwise the CLI asks which one is (`--production`), defaulting to the last, which is what
-  the config falls back to. With both names it always asks, and without a terminal it needs the
-  flag. It then asks which other environments need an approval (`--approval`), none by default.
+  the config falls back to. With both names it asks on a terminal; without one, or from an
+  answers file that marks neither, it refuses until `--production` or a mark says which. It then
+  asks which other environments need an approval (`--approval`), none by default. Flags replace
+  the answers file's production marks and approvals.
 - **Pipelines and release tools are unchanged.** They read `isProduction()` and
   `needsApproval()`; for every config without `production`, they produce exactly what they did
   before (a test pins the pipeline templates of 0.2.0).
@@ -47,8 +53,10 @@ and the risk of deploying different commits: more than the need justifies.
 
 - A repository can keep environments after production, such as `staging → prod → dr`, by marking
   prod.
-- Older repositories that never add an environment after prod need nothing. One that does gets
-  a clear error asking to add `production: true` to prod.
+- Older repositories that never add an environment after production need nothing. One that
+  does gets a clear error asking to add `production: true`. So does an older repository that
+  moved its approval from the last environment to an earlier one (`approvalBefore` on staging,
+  none on prod): the check can't tell it from an environment added after production.
 - A sandbox that should get every change goes before prod: `staging → sandbox → prod`. Its
   failures then stop that run before prod, as any earlier environment's do.
 
