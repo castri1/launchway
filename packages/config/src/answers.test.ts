@@ -158,7 +158,12 @@ describe("validateAnswers", () => {
       'Both "prod" and "production" are environments: say which one is production (--production <environment>, or production: true in the answers file).',
     );
     const chosen = environments.map((e) => (e.name === "prod" ? { ...e, production: true } : e));
-    expect(validateAnswers({ ...answers, environments: chosen })).toEqual([]);
+    // "production" is then named like production but not marked: refused too.
+    expect(validateAnswers({ ...answers, environments: chosen })).toEqual([
+      expect.stringMatching(/^Environment "production" is named like production but isn't marked/),
+    ]);
+    const both = environments.map((e) => (e.name === "staging" ? e : { ...e, production: true }));
+    expect(validateAnswers({ ...answers, environments: both })).toEqual([]);
     const odd = environments.map((env) => ({
       ...env,
       approvalBefore: "yes" as unknown as boolean,

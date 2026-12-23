@@ -561,9 +561,9 @@ describe("production", () => {
       prod: { production: false as unknown as true },
       dr: { production: true },
     });
-    expect(validateEnvironments(notTrue, devopsAccount)).toEqual([
+    expect(validateEnvironments(notTrue, devopsAccount)).toContainEqual(
       'Environment "prod": production can only be true. Remove it from environments that are not production.',
-    ]);
+    );
   });
 
   it("refuses an unmarked prod that is not last, which would silently stop being production", () => {
@@ -575,7 +575,76 @@ describe("production", () => {
     ]);
     // Last, or marked: nothing to say.
     expect(validateEnvironments(list({}, ["staging", "prod"]), devopsAccount)).toEqual([]);
-    expect(validateEnvironments(list({ dr: { production: true } }), devopsAccount)).toEqual([]);
+    expect(
+      validateEnvironments(
+        list({ dr: { production: true } }, ["staging", "live", "dr"]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses an environment named like production but not marked, when another is", () => {
+    expect(
+      validateEnvironments(
+        list({ staging: { production: true } }, ["staging", "prod"]),
+        devopsAccount,
+      ),
+    ).toEqual([
+      'Environment "prod" is named like production but isn\'t marked production, while staging is: prod would get no approval of its own, deletion protection or backups. Mark it with production: true, or rename it.',
+    ]);
+    expect(validateEnvironments(list({ dr: { production: true } }), devopsAccount)).toEqual([
+      expect.stringMatching(/^Environment "prod" is named like production but isn't marked/),
+    ]);
+    // Both marked: fine.
+    expect(
+      validateEnvironments(
+        list({ prod: { production: true }, dr: { production: true } }),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses an unmarked list whose approval was on a production that is no longer last", () => {
+    // 0.1.0 wrote staging → live with approvalBefore on live; then dr is appended.
+    const renamed = list({ live: { approvalBefore: true } }, ["staging", "live", "dr"]);
+    expect(validateEnvironments(renamed, devopsAccount)).toEqual([
+      "No environment is marked production, so the last one (dr) would be. live has an approval, which 0.1.0 and 0.2.0 wrote only on production: add production: true to the environment that is production.",
+    ]);
+    expect(
+      validateEnvironments(
+        list({ live: { approvalBefore: true, production: true } }, ["staging", "live", "dr"]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+  });
+
+  it("accepts the shapes 0.1.0 and 0.2.0 wrote, unmarked", () => {
+    // prod last with approvalBefore.
+    expect(
+      validateEnvironments(
+        list({ prod: { approvalBefore: true } }, ["staging", "prod"]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+    expect(
+      validateEnvironments(
+        list({ live: { approvalBefore: true } }, ["dev", "qa", "staging", "live"]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+    // A single environment, with or without approvalBefore.
+    expect(validateEnvironments(list({}, ["prod"]), devopsAccount)).toEqual([]);
+    expect(validateEnvironments(list({}, ["live"]), devopsAccount)).toEqual([]);
+    // staging and prod both with approvalBefore.
+    expect(
+      validateEnvironments(
+        list({ staging: { approvalBefore: true }, prod: { approvalBefore: true } }, [
+          "staging",
+          "prod",
+        ]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
   });
 
   it("gates the pipelines before production wherever it is, and not before the last one", () => {

@@ -245,11 +245,14 @@ export function validateEnvironments(
 const PRODUCTION_NAMES = ["prod", "production"];
 
 /**
- * Checks `production`: it is only ever `true`, and when no environment sets it (production is
- * then the last environment, `isProduction`), no environment named `prod` or `production` comes
- * before the last one. That happens when an environment is added after prod in a repository
- * created before `production` existed: the new one would silently become production, and prod
- * would lose its approval, deletion protection and backups.
+ * Checks `production`: it is only ever `true`. When some environment sets it, every environment
+ * named `prod` or `production` sets it too. When none sets it (production is then the last
+ * environment, `isProduction`), no environment named `prod` or `production` comes before the
+ * last one, and no earlier environment has `approvalBefore` while the last one doesn't. Those
+ * happen when an environment is added after production in a repository created before
+ * `production` existed (0.1.0 and 0.2.0 wrote `approvalBefore` only on production): the new one
+ * would silently become production, and the real one would lose its approval, deletion
+ * protection and backups.
  */
 function productionProblems(list: readonly Environment[]): string[] {
   const problems: string[] = [];
@@ -262,13 +265,41 @@ function productionProblems(list: readonly Environment[]): string[] {
     }
   }
   const last = list.at(-1);
-  if (last !== undefined && !list.some((e) => e.production === true)) {
+  const marked = list.some((e) => e.production === true);
+  if (marked) {
+    // An environment named like production but not marked would get no approval or protection.
+    for (const env of list) {
+      if (PRODUCTION_NAMES.includes(env.name) && env.production !== true) {
+        problems.push(
+          `Environment "${env.name}" is named like production but isn't marked production, while ${list
+            .filter((e) => e.production === true)
+            .map((e) => e.name)
+            .join(
+              ", ",
+            )} is: ${env.name} would get no approval of its own, deletion protection or backups. Mark it with production: true, or rename it.`,
+        );
+      }
+    }
+  } else if (last !== undefined) {
     for (const env of list.slice(0, -1)) {
       if (PRODUCTION_NAMES.includes(env.name)) {
         problems.push(
           `Environment "${env.name}" comes before "${last.name}", and no environment sets production, so "${last.name}" is production (the last environment) and ${env.name} is not: it would get no approval of its own, deletion protection or backups. Mark production explicitly: add production: true to ${env.name} (and to any other environment that serves real users).`,
         );
       }
+    }
+    // 0.1.0 and 0.2.0 wrote approvalBefore only on production, the last environment. An earlier
+    // environment with it and a last one without means an environment was added after
+    // production, which would silently become production.
+    const approved = list.slice(0, -1).filter((e) => e.approvalBefore === true);
+    if (approved.length > 0 && last.approvalBefore !== true) {
+      problems.push(
+        `No environment is marked production, so the last one (${last.name}) would be. ${approved
+          .map((e) => e.name)
+          .join(
+            ", ",
+          )} ${approved.length === 1 ? "has an approval, which" : "have an approval, which"} 0.1.0 and 0.2.0 wrote only on production: add production: true to the environment that is production.`,
+      );
     }
   }
   return problems;
