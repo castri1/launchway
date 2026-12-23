@@ -441,7 +441,11 @@ describe("secure defaults", () => {
       DeletionProtectionEnabled: true,
       PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
     });
-    const [stagingStack, prodStack, drStack] = stacks as [Stack, Stack, Stack];
+    const [stagingStack, prodStack, drStack] = stacks as readonly ProjectStack[] as [
+      ProjectStack,
+      ProjectStack,
+      ProjectStack,
+    ];
     Template.fromStack(prodStack).hasResource("AWS::DynamoDB::Table", {
       DeletionPolicy: "Retain",
       Properties: protectedTable,
