@@ -70,8 +70,12 @@ function ownFiles(folder: string): string[] {
     .sort();
 }
 
-/** Catalog entries and devDependencies only this repository has: Launchway's own development. */
-const DEV_ONLY: readonly string[] = ["verdaccio"];
+/**
+ * Catalog entries and devDependencies only this repository has: Launchway's own development
+ * (verdaccio), and what only create-launchway uses, which runs before a repository exists
+ * (@clack/prompts).
+ */
+const DEV_ONLY: readonly string[] = ["verdaccio", "@clack/prompts"];
 
 /** Things only Launchway's own repository has, which no template may hold. */
 const LAUNCHWAY_ONLY: readonly RegExp[] = [

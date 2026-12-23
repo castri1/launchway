@@ -1,7 +1,7 @@
 {
   "name": "@launchway/nx",
   "version": "0.1.0",
-  "description": "Launchway's Nx plugin: the preset for new repositories (create-launchway), generators for a new domain, project or event (`pnpm new …`), and `launchway update` with its migrations.",
+  "description": "Launchway's Nx plugin: the preset for new repositories (create-launchway), generators for a new domain, project or event (`pnpm new \u2026`), and `launchway update` with its migrations.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -92,6 +92,16 @@
         ],
         "outputs": [
           "{projectRoot}/dist"
+        ]
+      },
+      "test": {
+        "inputs": [
+          "default",
+          "{workspaceRoot}/*",
+          "{workspaceRoot}/.*",
+          "{workspaceRoot}/docs/**/*",
+          "{workspaceRoot}/libs/py/**/*",
+          "{workspaceRoot}/platform/**/*"
         ]
       }
     }
