@@ -224,7 +224,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
     ui.info(
       profiles.length === 0
         ? `No AWS profiles in ${shownConfig}: type account IDs, or leave them for later.`
-        : `Pick the AWS account of devops and of each environment, from the ${profiles.length} profile${profiles.length === 1 ? "" : "s"} in ${shownConfig}.`,
+        : `Pick the AWS account of devops and of each environment from the ${profiles.length} profile${profiles.length === 1 ? "" : "s"} in ${shownConfig}.`,
     );
   };
 
@@ -361,7 +361,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
           {
             value: false,
             label: "Continue without checking",
-            hint: "each sign-in is checked again when its account is set up",
+            hint: "checked again at account setup",
           },
         ],
         true,
@@ -456,8 +456,8 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
       await prompt.text(
         [
           "Platform owners (GitHub users or teams, separated by spaces)",
-          "They must review every change to accounts, pipelines, CI and agent instructions;",
-          "GitHub enforces it with .github/CODEOWNERS.",
+          "They must review every change to accounts, pipelines, CI and agent",
+          "instructions; GitHub enforces it with .github/CODEOWNERS.",
         ].join("\n"),
         {
           ...(suggested === undefined
@@ -474,8 +474,18 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
       "a platform owner for CODEOWNERS, such as @acme/platform (repeatable)",
     ]);
   } else {
-    const problem = codeownersProblem(codeowners);
-    if (problem !== undefined) throw new UsageError(`--codeowner: ${problem}`);
+    // Owners given by flag or in the answers file get the same checks as typed ones: an
+    // organization alone is refused when gh says it is one (when gh can't tell, it is accepted).
+    const owner = github?.owner;
+    const problem =
+      codeownersProblem(codeowners) ??
+      (owner !== undefined && ownerType === "Organization"
+        ? bareOrganizationProblem(codeowners, owner)
+        : undefined);
+    if (problem !== undefined) {
+      const source = flags.codeowners !== undefined ? "--codeowner" : "--answers: codeowners";
+      throw new UsageError(`${source}: ${problem}`);
+    }
   }
 
   // 8. Alert emails.
@@ -683,7 +693,7 @@ async function askAccount(
           {
             value: later,
             label: "Later",
-            hint: "a placeholder ID until you fill it in platform/config/environments.ts",
+            hint: "a placeholder ID until you fill it in",
           },
         ]
       : []),

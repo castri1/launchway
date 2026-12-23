@@ -19,6 +19,10 @@ sign-in is one warning with the `aws sso login` command to run, then you retry o
 shows a summary and what each account costs (nothing with a fixed monthly cost is turned on),
 and asks before creating anything. Ctrl+C stops it at any question, with nothing created.
 
+`@<owner>` is offered as the platform owner only when the GitHub CLI says the owner is a user.
+For an organization, a bare `@<organization>` is refused, typed or given with `--codeowner` or
+`--answers` (exit code 2): CODEOWNERS needs a user or a team, such as `@acme/platform`.
+
 While it creates the repository each step shows a spinner; the programs' output goes to a log
 file, whose path is printed when a step fails.
 
@@ -29,7 +33,7 @@ to `.launchway/profiles.local.json`, which git ignores, and the result is the fi
 
 ## Without prompts (agents, CI)
 
-Without a terminal (stdin and stdout both a terminal) every answer comes from flags or an
+Unless stdin and stdout are both a terminal, every answer comes from flags or an
 answers file, and a missing one fails with exit code 2 and the list of flags to add. The output
 is then plain lines, and the programs' output goes straight to it, as CI logs need:
 

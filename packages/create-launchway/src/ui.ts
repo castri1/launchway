@@ -75,24 +75,34 @@ export function duration(ms: number): string {
 
 /**
  * `text` in lines of at most `width` characters, broken at spaces (a longer word stays whole).
- * Lines already in `text` are kept.
+ * Lines already in `text` are kept, and a line's indentation is repeated on the lines it wraps to.
  */
 export function wrapWords(text: string, width: number): string[] {
   const lines: string[] = [];
   for (const paragraph of text.split("\n")) {
+    if (paragraph.length <= width) {
+      lines.push(paragraph);
+      continue;
+    }
+    const indent = /^ */.exec(paragraph)?.[0] ?? "";
+    const room = Math.max(1, width - indent.length);
     let line = "";
-    for (const word of paragraph.split(" ")) {
-      if (line !== "" && line.length + 1 + word.length > width) {
-        lines.push(line);
+    // Split at single spaces: a run of spaces (a table's columns) stays as it was.
+    for (const word of paragraph.slice(indent.length).split(" ")) {
+      if (line !== "" && line.length + 1 + word.length > room) {
+        lines.push(`${indent}${line}`.trimEnd());
         line = word;
       } else {
         line = line === "" ? word : `${line} ${word}`;
       }
     }
-    lines.push(line);
+    lines.push(`${indent}${line}`.trimEnd());
   }
   return lines;
 }
+
+/** The terminal's width, or 80 when it doesn't say. */
+export const columnsOf = (stream: Writable) => (stream as { columns?: number }).columns ?? 80;
 
 const writeLine = (stream: Writable, text: string) => stream.write(`${text}\n`);
 
@@ -149,7 +159,7 @@ function spinner(out: Writable, message: string, timer: boolean, animate: boolea
   let text = message;
   let frame = 0;
   const time = () => (timer ? ` [${duration(performance.now() - started)}]` : "");
-  const columns = () => (out as { columns?: number }).columns ?? 80;
+  const columns = () => columnsOf(out);
   const draw = () => {
     // One line, cut to fit, so "\r" can redraw it.
     const elapsed = time();
@@ -193,23 +203,36 @@ function spinner(out: Writable, message: string, timer: boolean, animate: boolea
 export function clackUi(out: Writable, err: Writable, verbose: boolean): Ui {
   const options = { output: out };
   const animate = (out as { isTTY?: boolean }).isTTY === true;
+  // clack's messages and its frame's last line don't wrap: a long line would wrap at the
+  // terminal's edge, without the guide bar. They are wrapped here to fit beside it ("│  ").
+  const fit = (message: string, stream: Writable = out) =>
+    wrapWords(message, Math.max(20, columnsOf(stream) - 4)).join("\n");
+  // The end lines ("└  …") have no bar after the first line: the rest are indented to match.
+  const end = (message: string) => fit(message).split("\n").join("\n   ");
   return {
     terminal: true,
     verbose,
     intro: (title) => intro(title, options),
     outro(message, after = []) {
-      outro(message, options);
+      outro(end(message), options);
       for (const line of after) writeLine(out, line);
     },
-    stop: (message) => cancel(message, options),
-    info: (message) => log.info(message, options),
-    step: (message) => log.step(message, options),
-    success: (message) => log.success(message, options),
-    warn: (message) => log.warn(message, options),
-    error: (message) => log.error(message, { output: err }),
-    note: (lines, title) => note(lines.join("\n"), title, options),
+    stop: (message) => cancel(end(message), options),
+    info: (message) => log.info(fit(message), options),
+    step: (message) => log.step(fit(message), options),
+    success: (message) => log.success(fit(message), options),
+    warn: (message) => log.warn(fit(message), options),
+    error: (message) => log.error(fit(message, err), { output: err }),
+    // A box's lines fit in the terminal's width less the bar, the borders and the padding;
+    // wrapped here, a line keeps its indentation (clack would start it at the border).
+    note: (lines, title) =>
+      note(
+        lines.flatMap((line) => wrapWords(line, Math.max(20, columnsOf(out) - 6))).join("\n"),
+        title,
+        options,
+      ),
     detail(message) {
-      if (verbose) log.message(dim(message), options);
+      if (verbose) log.message(dim(fit(message)), options);
     },
     progress: (message, { timer = false } = {}) => spinner(out, message, timer, animate),
   };

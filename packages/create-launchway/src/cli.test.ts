@@ -7,6 +7,7 @@ import type { AnswersFile } from "./collect.ts";
 import {
   ALL_FLAGS,
   CTRL_C,
+  flat,
   listTree,
   NO_GH,
   type Session,
@@ -94,7 +95,7 @@ describe("questions on a terminal", () => {
           "prod-admin    345678901234",
           "legacy        account ID unknown until sign-in",
           "Enter an account ID (for an account without a profile here)",
-          "Later (a placeholder ID until you fill it in platform/config/environments.ts)",
+          "Later (a placeholder ID until you fill it in)",
         ],
       },
       {
@@ -105,7 +106,7 @@ describe("questions on a terminal", () => {
           "prod-admin    345678901234",
           "legacy        account ID unknown until sign-in",
           "Enter an account ID (for an account without a profile here)",
-          "Later (a placeholder ID until you fill it in platform/config/environments.ts)",
+          "Later (a placeholder ID until you fill it in)",
         ],
       },
       {
@@ -114,14 +115,14 @@ describe("questions on a terminal", () => {
           "prod-admin  345678901234 (likely match)",
           "legacy      account ID unknown until sign-in",
           "Enter an account ID (for an account without a profile here)",
-          "Later (a placeholder ID until you fill it in platform/config/environments.ts)",
+          "Later (a placeholder ID until you fill it in)",
         ],
       },
     ]);
     for (const line of [
       "┌  create-launchway ",
       "Repository name (also the folder it creates) > acme-platform",
-      "from the 4 profiles in /nonexistent-home/fixtures/aws.config".slice(0, 21),
+      "Pick the AWS account of devops and of each environment from the 4 profiles",
       "AWS region for every account > ",
       `Signed in: acme-devops ${ARROW} 123456789012, acme-staging ${ARROW} 234567890123`,
       "GitHub CLI (gh) not found, so acme/acme-platform wasn't checked.",
@@ -131,7 +132,7 @@ describe("questions on a terminal", () => {
       "Keep these monthly budgets? devops $20, staging $50, prod $50",
       "Add the orders example?",
       "Summary",
-      "  prod     -             later         $50/month  needs approval to deploy",
+      "│  prod     -             later         $50/month  needs approval to deploy",
       "Fixed: $0 a month in every account.",
       `Create acme-platform in .${path.sep}acme-platform? > n`,
       "└  Stopped. Nothing was created.",
@@ -233,7 +234,7 @@ describe("questions on a terminal", () => {
       message: "What next?",
       options: [
         "Retry the sign-in check (after signing in)",
-        "Continue without checking (each sign-in is checked again when its account is set up)",
+        "Continue without checking (checked again at account setup)",
       ],
     });
     expect(s.stderr).toContain(
@@ -279,7 +280,7 @@ describe("questions on a terminal", () => {
         line.startsWith("aws sts get-caller-identity --profile acme-devops"),
       ),
     ).toHaveLength(2);
-    expect(s.stderr).toContain(
+    expect(flat(s.stderr)).toContain(
       "aws sts get-caller-identity --profile acme-devops: Error when retrieving token from sso: Token has expired and refresh failed",
     );
     expect(s.stderr).toContain(`Signed in: acme-devops ${ARROW} 123456789012`);
@@ -349,6 +350,47 @@ describe("questions on a terminal", () => {
         expect(printed(s).codeowners).toEqual(["@acme"]);
       }
     });
+
+    /** The flags of a run without questions, with `owners` as the code owners. */
+    const flagsWith = (owners: string) =>
+      ALL_FLAGS.map((flag, i) => (ALL_FLAGS[i - 1] === "--codeowner" ? owners : flag));
+
+    it("refuses an organization alone from --codeowner when gh says it is one (exit 2)", async () => {
+      const s = await session([...flagsWith("@acme"), "--print-answers"], {
+        reply: owner("Organization"),
+      });
+      expect(s.code).toBe(2);
+      expect(s.stderr).toContain(
+        "--codeowner: @acme is an organization: CODEOWNERS needs a user or a team, such as @acme/platform. A bare organization owns nothing, so no review would be required.",
+      );
+      expect(s.stdout).toBe("");
+
+      const team = await session([...flagsWith("@acme/platform"), "--print-answers"], {
+        reply: owner("Organization"),
+      });
+      expect(team.code).toBe(0);
+      expect(printed(team).codeowners).toEqual(["@acme/platform"]);
+    });
+
+    it("refuses an organization alone from an answers file the same way", async () => {
+      const first = await session([...ALL_FLAGS, "--print-answers"], { reply: aws() });
+      const answers = { ...JSON.parse(first.stdout), codeowners: ["@Acme"] };
+      const file = path.join(tempDir(), "answers.json");
+      writeFileSync(file, JSON.stringify(answers));
+      const s = await session(["--answers", file, "--print-answers"], {
+        reply: owner("Organization"),
+      });
+      expect(s.code).toBe(2);
+      expect(s.stderr).toContain("--answers: codeowners: @Acme is an organization");
+    });
+
+    it("accepts @<owner> from --codeowner when gh says it is a user or can't tell", async () => {
+      for (const reply of [owner("User"), owner(undefined), aws()]) {
+        const s = await session([...flagsWith("@acme"), "--print-answers"], { reply });
+        expect(s.code).toBe(0);
+        expect(printed(s).codeowners).toEqual(["@acme"]);
+      }
+    });
   });
 
   it("stops with exit code 130 on Ctrl+C, and creates nothing", async () => {
@@ -375,7 +417,7 @@ describe("questions on a terminal", () => {
     writeFileSync(path.join(cwd, "acme-platform", "README.md"), "mine\n");
     const s = await session(["acme-platform"], { cwd, typed: [] });
     expect(s.code).toBe(1);
-    expect(s.stderr).toContain("acme-platform already exists and is not empty");
+    expect(flat(s.stderr)).toContain("acme-platform already exists and is not empty");
     expect(s.stdout).toContain("└  Stopped. Nothing was created.");
   });
 });
@@ -435,7 +477,7 @@ describe("without a terminal", () => {
     expect(s.code).toBe(0);
     expect(s.stdout).toContain("Dry run: nothing was written.");
     expect(s.stdout).toContain(
-      "pnpm exec nx g @launchway/nx:preset --answers=<temporary>/answers.json --no-interactive",
+      "pnpm exec nx g @launchway/nx:preset \\\n           --answers=<temporary>/answers.json --no-interactive",
     );
   });
 

@@ -163,7 +163,7 @@ export function summaryLines(
         ...(oneEmail ? [] : [account.config.alertEmail]),
         account.approval ? "needs approval to deploy" : "",
       ]),
-    ]).map((line) => `  ${line}`),
+    ]),
     ...(later.length === 0
       ? []
       : [

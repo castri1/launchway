@@ -8,6 +8,7 @@
 import type { Readable, Writable } from "node:stream";
 import { styleText } from "node:util";
 import { confirm, isCancel, S_BAR, select, text } from "@clack/prompts";
+import { columnsOf, wrapWords } from "./ui.ts";
 
 export interface Option<T> {
   readonly value: T;
@@ -51,10 +52,17 @@ function answered<T>(value: T | symbol): T {
  * A question of several lines: the first is the question, the others explain it, dimmed. clack's
  * text prompt doesn't put its bar before the later lines, so `bar` adds it.
  */
-function lines(message: string, bar: boolean): string {
+function lines(message: string, bar: boolean, output: Writable): string {
   const [first, ...rest] = message.split("\n");
-  const prefix = bar ? `${styleText("gray", S_BAR)}  ` : "";
-  return [first, ...rest.map((line) => `${prefix}${styleText("dim", line)}`)].join("\n");
+  if (!bar) return [first, ...rest.map((line) => styleText("dim", line))].join("\n");
+  // Here nothing wraps them either: they are wrapped to fit beside the bar.
+  const explained = wrapWords(rest.join("\n"), Math.max(20, columnsOf(output) - 4));
+  return [
+    first,
+    ...(rest.length === 0 ? [] : explained).map(
+      (line) => `${styleText("gray", S_BAR)}  ${styleText("dim", line)}`,
+    ),
+  ].join("\n");
 }
 
 /** Questions with clack, read from `input` and drawn on `output`. */
@@ -66,7 +74,7 @@ export function clackPrompt(input: Readable, output: Writable): Prompt {
       const value = answered<string>(
         await text({
           ...streams,
-          message: lines(message, true),
+          message: lines(message, true, output),
           ...((options.placeholder ?? fallback)
             ? { placeholder: options.placeholder ?? fallback }
             : {}),
@@ -82,7 +90,11 @@ export function clackPrompt(input: Readable, output: Writable): Prompt {
     },
     async confirm(message, defaultYes) {
       return answered<boolean>(
-        await confirm({ ...streams, message: lines(message, false), initialValue: defaultYes }),
+        await confirm({
+          ...streams,
+          message: lines(message, false, output),
+          initialValue: defaultYes,
+        }),
       );
     },
     async select<T>(message: string, options: readonly Option<T>[], initial?: T) {
@@ -95,7 +107,7 @@ export function clackPrompt(input: Readable, output: Writable): Prompt {
       return answered<T>(
         await select<T>({
           ...streams,
-          message: lines(message, false),
+          message: lines(message, false, output),
           options: choices,
           ...(initial === undefined ? {} : { initialValue: initial }),
         }),

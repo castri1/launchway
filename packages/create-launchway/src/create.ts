@@ -11,7 +11,7 @@ import { type LaunchwayAnswers, MAIN_RULESET_WHY, mainRulesetCommand } from "@la
 import type { CommandRunner } from "@launchway/platform-shared";
 import { CONFIG_FILE, shownPath } from "./summary.ts";
 import type { Ui } from "./ui.ts";
-import { duration } from "./ui.ts";
+import { duration, wrapWords } from "./ui.ts";
 import { NX_VERSION, PNPM_VERSION } from "./versions.ts";
 
 /** Stands for the temporary answers file in the planned commands; replaced when they run. */
@@ -145,22 +145,30 @@ export const commandLine = (command: PlannedCommand) =>
 /** The dry run: what would be created, and the commands that would run, in order. */
 export function dryRunLines(plan: Plan, env: NodeJS.ProcessEnv, cwd: string): string[] {
   const registry = env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY;
+  /** A command on lines of at most 72 characters, continued with " \\" (copy works). */
+  const shown = (line: string, indent = "       ") => {
+    const lines = wrapWords(line, 72 - indent.length - 2);
+    return lines.map(
+      (part, i) => `${indent}${i === 0 ? "" : "  "}${part}${i < lines.length - 1 ? " \\" : ""}`,
+    );
+  };
   return [
     "Dry run: nothing was written.",
     `In ${shownPath(plan.target, cwd)}, create-launchway would:`,
     "  1. create the folder and its git repository:",
-    `       ${commandLine(plan.init)}`,
+    ...shown(commandLine(plan.init)),
     "  2. write package.json and pnpm-workspace.yaml",
     `  3. install Nx and @launchway/nx${registry ? ` (from ${registry})` : ""}:`,
-    `       ${commandLine(plan.install)}`,
-    "  4. run the @launchway/nx preset, which writes the whole repository, installs, locks",
-    "     and formats (the answers go to a temporary file, deleted afterwards):",
-    `       ${commandLine(plan.preset)}`,
+    ...shown(commandLine(plan.install)),
+    "  4. run the @launchway/nx preset, which writes the whole repository,",
+    "     installs, locks and formats (its answers go to a temporary file):",
+    ...shown(commandLine(plan.preset)),
     plan.profilesFile === undefined
       ? "  5. save no AWS profiles (none was chosen for an account with an ID)"
-      : `  5. save the chosen AWS profiles in ${plan.profilesFile.path} (git ignores it)`,
+      : `  5. save the chosen AWS profiles in ${plan.profilesFile.path}`,
+    ...(plan.profilesFile === undefined ? [] : ["     (git ignores it)"]),
     "  6. make the first commit on main, if git knows who you are:",
-    `       ${plan.commit.map(commandLine).join(" && ")}`,
+    ...plan.commit.flatMap((command) => shown(commandLine(command))),
   ];
 }
 
@@ -387,32 +395,37 @@ export function nextSteps(answers: LaunchwayAnswers, target: string, cwd: string
     `       gh repo create ${owner}/${repo} --private --source . --push`,
     ...(answers.github.ids === undefined
       ? [
-          "     Only if its OIDC tokens use GitHub's immutable subject (use_immutable_subject: true in",
-          `     gh api repos/${owner}/${repo}/actions/oidc/customization/sub), the pipelines' role must trust`,
-          "     its numeric IDs: add them as devops.github.ids in platform/config/environments.ts, then commit",
-          "     and push, before protecting main. The IDs:",
+          "     If its OIDC tokens use GitHub's immutable subject, the pipelines' role",
+          "     must trust its numeric IDs. Check (use_immutable_subject: true):",
+          `       gh api repos/${owner}/${repo}/actions/oidc/customization/sub`,
+          "     If so, add them as devops.github.ids in platform/config/environments.ts,",
+          "     commit and push, before protecting main. The IDs:",
           `       gh api repos/${owner}/${repo} --jq '{owner: .owner.id, repo: .id}'`,
           "     Otherwise nothing is needed: the role trusts the repository by name.",
         ]
       : []),
-    "     Then protect main: changes only through pull requests a code owner approves, no force push,",
-    `     no deletion. ${MAIN_RULESET_WHY}`,
+    "     Then protect main: changes only through pull requests a code owner",
+    "     approves, no force push, no deletion.",
+    ...wrapWords(MAIN_RULESET_WHY, 72).map((line) => `     ${line}`),
     // The closing EOF must start its line.
     ...mainRulesetCommand(owner, repo).map((line) => (line === "EOF" ? line : `       ${line}`)),
     ...(later.length > 0
       ? [
-          `  2. Fill in the account IDs left for later (${later.join(", ")}) in ${CONFIG_FILE},`,
-          "     in a pull request. Pipelines and the account setup refuse placeholder IDs.",
+          ...wrapWords(
+            `Fill in the account IDs left for later (${later.join(", ")}) in ${CONFIG_FILE}, in a pull request. Pipelines and the account setup refuse placeholder IDs.`,
+            72,
+          ).map((line, i) => `${i === 0 ? "  2. " : "     "}${line}`),
         ]
       : [`  2. Check the accounts and emails in ${CONFIG_FILE}.`]),
-    "  3. Set up the AWS accounts, devops first. A person does this once, from a laptop signed in",
-    "     to AWS (see platform/accounts/README.md):",
+    "  3. Set up the AWS accounts, devops first. A person does this once, from a",
+    "     laptop signed in to AWS (see platform/accounts/README.md):",
     ...accounts.map(
       (account) => `       pnpm account:bootstrap ${account} && pnpm account:deploy ${account}`,
     ),
-    "     When devops deploys, approve its GitHub connection in the AWS console before confirming the",
-    "     pipelines. AWS emails each alerts address once: confirm it. After an environment's first",
-    `     deploy, set its accountSetupVersion to 1 in ${CONFIG_FILE}, in a pull request.`,
+    ...wrapWords(
+      `     When devops deploys, approve its GitHub connection in the AWS console before confirming the pipelines. AWS emails each alerts address once: confirm it. After an environment's first deploy, set its accountSetupVersion to 1 in ${CONFIG_FILE}, in a pull request.`,
+      78,
+    ),
     "  4. Add a domain and a project:",
     "       pnpm new domain <domain>",
     "       pnpm new project <domain> <name> --kind api --lang ts",

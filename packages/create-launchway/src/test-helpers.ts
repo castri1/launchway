@@ -107,6 +107,18 @@ export async function session(
   };
 }
 
+/**
+ * `text` as one line: the guide bar ("│  ") at the start of lines and the line breaks of wrapped
+ * text removed, spaces collapsed. To find a sentence however the terminal's width wrapped it.
+ */
+export function flat(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/^[│|] {0,2}/, "").trim())
+    .join(" ")
+    .replace(/\s+/g, " ");
+}
+
 /** The script ran out of answers: a test's mistake, not create-launchway's. */
 export class ScriptEnded extends Error {}
 

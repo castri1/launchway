@@ -40,10 +40,10 @@ describe("summaryLines", () => {
       "Example          no",
       "",
       "Accounts, in deployment order:",
-      "  Account  Profile       Account ID    Budget",
-      "  devops   acme-devops   123456789012  $20/month",
-      "  staging  acme-staging  234567890123  $50/month",
-      "  prod     -             later         $50/month  needs approval to deploy",
+      "Account  Profile       Account ID    Budget",
+      "devops   acme-devops   123456789012  $20/month",
+      "staging  acme-staging  234567890123  $50/month",
+      "prod     -             later         $50/month  needs approval to deploy",
       "",
       "later: a placeholder ID stands in (prod 333333333333) until you fill in",
       "the real one in platform/config/environments.ts.",
@@ -65,8 +65,8 @@ describe("summaryLines", () => {
     );
     expect(lines).toContain("Alerts to        a different address per account (below)");
     expect(lines).toContain("Example          yes, the orders domain");
-    expect(lines).toContain("  devops   -        123456789012  $20/month  aws-alerts@example.net");
-    expect(lines).toContain("  prod     -        345678901234  $80/month  prod@example.net");
+    expect(lines).toContain("devops   -        123456789012  $20/month  aws-alerts@example.net");
+    expect(lines).toContain("prod     -        345678901234  $80/month  prod@example.net");
     expect(lines.join("\n")).not.toContain("later");
   });
 });
@@ -109,13 +109,22 @@ describe("dryRunLines", () => {
       "  2. write package.json and pnpm-workspace.yaml",
       "  3. install Nx and @launchway/nx:",
       `       pnpm add -D nx@${NX_VERSION} @launchway/nx@1.2.3`,
-      "  4. run the @launchway/nx preset, which writes the whole repository, installs, locks",
-      "     and formats (the answers go to a temporary file, deleted afterwards):",
-      "       pnpm exec nx g @launchway/nx:preset --answers=<temporary>/answers.json --no-interactive",
-      `  5. save the chosen AWS profiles in ${path.join(".launchway", "profiles.local.json")} (git ignores it)`,
+      "  4. run the @launchway/nx preset, which writes the whole repository,",
+      "     installs, locks and formats (its answers go to a temporary file):",
+      "       pnpm exec nx g @launchway/nx:preset \\",
+      "         --answers=<temporary>/answers.json --no-interactive",
+      `  5. save the chosen AWS profiles in ${path.join(".launchway", "profiles.local.json")}`,
+      "     (git ignores it)",
       "  6. make the first commit on main, if git knows who you are:",
-      '       git add -A && git commit -m "Initial commit from create-launchway 1.2.3"',
+      "       git add -A",
+      '       git commit -m "Initial commit from create-launchway 1.2.3"',
     ]);
+  });
+
+  it("fits every line in a box on an 80-column terminal", () => {
+    for (const line of dryRunLines(plan, { npm_config_registry: "http://localhost:4873/" }, CWD)) {
+      expect(line.length).toBeLessThanOrEqual(74);
+    }
   });
 
   it("names the registry, and says when no profile is saved", () => {
@@ -156,6 +165,9 @@ describe("helpers", () => {
     expect(wrapWords("one two three four", 9)).toEqual(["one two", "three", "four"]);
     expect(wrapWords("averyveryverylongword x", 5)).toEqual(["averyveryverylongword", "x"]);
     expect(wrapWords("a\nb c", 10)).toEqual(["a", "b c"]);
+    expect(wrapWords("    indented words here", 14)).toEqual(["    indented", "    words here"]);
+    expect(wrapWords("a  b", 10)).toEqual(["a  b"]);
+    expect(wrapWords("col1  col2  col3 end", 12)).toEqual(["col1  col2", "col3 end"]);
   });
 
   it("shows a target inside the current folder as ./name", () => {

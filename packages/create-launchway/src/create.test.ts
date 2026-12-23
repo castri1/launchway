@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Reply } from "@launchway/platform-shared/testing";
 import { describe, expect, it } from "vitest";
 import type { AnswersFile } from "./collect.ts";
-import { ALL_FLAGS, listTree, NO_GH, session, signsInTo, tempDir } from "./test-helpers.ts";
+import { ALL_FLAGS, flat, listTree, NO_GH, session, signsInTo, tempDir } from "./test-helpers.ts";
 import { ownVersion } from "./versions.ts";
 
 const VERSION = ownVersion();
@@ -116,7 +116,7 @@ describe("creating the repository", () => {
       "Created acme-platform in ./acme-platform, with its first commit on main.",
       "       cd acme-platform\n       pnpm check\n",
       "       gh repo create acme/acme-platform --private --source . --push",
-      "  2. Fill in the account IDs left for later (prod) in platform/config/environments.ts,",
+      "  2. Fill in the account IDs left for later (prod) in\n     platform/config/environments.ts,",
       "       pnpm account:bootstrap devops && pnpm account:deploy devops",
       "       pnpm account:bootstrap staging && pnpm account:deploy staging",
       "       pnpm account:bootstrap prod && pnpm account:deploy prod",
@@ -141,7 +141,7 @@ describe("creating the repository", () => {
       type: "pull_request",
       parameters: { required_approving_review_count: 1, require_code_owner_review: true },
     });
-    expect(steps).toContain(
+    expect(flat(steps)).toContain(
       "Without it CODEOWNERS is only advisory, and any push to main starts the pipelines.",
     );
     // gh wasn't there, so the IDs are unknown: how to check whether they are needed, and add them.
@@ -210,7 +210,7 @@ describe("creating the repository", () => {
     expect(s.stderr).toContain(`\`pnpm add -D nx@24.1.1 @launchway/nx@${VERSION}\` failed in`);
     expect(s.stderr).toContain("ERR_PNPM_FETCH_404");
     expect(s.stderr).toContain("npm_config_registry");
-    const log = /Full log: (\S+)/.exec(s.stderr)?.[1] as string;
+    const log = /Full log: (\S+)/.exec(flat(s.stderr))?.[1] as string;
     expect(readFileSync(log, "utf8")).toContain(
       `$ pnpm add -D nx@24.1.1 @launchway/nx@${VERSION}\nERR_PNPM_FETCH_404`,
     );
