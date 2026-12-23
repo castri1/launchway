@@ -1,6 +1,6 @@
 {
   "name": "@launchway/release",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Release tooling: which deploy units a commit affects, starting their pipelines from GitHub Actions, how far a commit has got (pnpm release:status), answering approvals from the terminal (pnpm release:approve), and what each pipeline step runs on, takes and costs (pnpm release:compute).",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@launchway/pipelines",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The pipelines (CDK): one AWS CodePipeline per deploy unit in the devops account, with their buildspecs and the scripts the pipeline steps run. A repository passes its config to pipelinesApp().",
   "license": "MIT",
   "repository": {

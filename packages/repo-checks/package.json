@@ -1,6 +1,6 @@
 {
   "name": "@launchway/repo-checks",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Repository checks: module boundaries, contract compatibility, lockfile sources, no IAM users in templates.",
   "license": "MIT",
   "repository": {
