@@ -18,6 +18,8 @@ describe("pipelines of a linear environment list", () => {
     (typeof threeEnvironments)[0],
   ];
   const cases = {
+    // prod is marked production here (test-helpers.ts); 0.2.0 ignored the field, so its hash is
+    // that of the same list unmarked.
     "dev, staging (approvalBefore), prod": threeEnvironments,
     "staging, prod": [
       { ...staging, approvalBefore: undefined, name: "staging" },
