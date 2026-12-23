@@ -729,9 +729,11 @@ describe("--answers and --print-answers", () => {
     };
     const file = path.join(tempDir(), "answers.json");
     writeFileSync(file, JSON.stringify(answers));
+    // "P" for production: true, "A" for approvalBefore: true.
     const marks = (s: Session) =>
-      printed(s).environments.map((e) =>
-        [e.name, e.production, e.approvalBefore].filter((v) => v !== undefined),
+      printed(s).environments.map(
+        (e) =>
+          `${e.name}${e.production === true ? " P" : ""}${e.approvalBefore === true ? " A" : ""}`,
       );
     // --approval staging: qa's approval from the file is gone; production keeps its own.
     const approval = await session(
@@ -739,13 +741,13 @@ describe("--answers and --print-answers", () => {
       { reply: aws() },
     );
     expect(approval.code).toBe(0);
-    expect(marks(approval)).toEqual([["dev"], ["qa"], ["staging", true], ["live", true], ["dr"]]);
+    expect(marks(approval)).toEqual(["dev", "qa", "staging A", "live P", "dr"]);
     // --production dr: live is no longer production; the file's approvals stay.
     const production = await session(["--answers", file, "--production", "dr", "--print-answers"], {
       reply: aws(),
     });
     expect(production.code).toBe(0);
-    expect(marks(production)).toEqual([["dev"], ["qa", true], ["staging"], ["live"], ["dr", true]]);
+    expect(marks(production)).toEqual(["dev", "qa A", "staging", "live", "dr P"]);
   });
 
   it("explains a broken answers file", async () => {
