@@ -151,7 +151,8 @@ export async function run(argv: readonly string[], deps: CliDeps): Promise<numbe
 
     if (flags.dryRun) {
       ui.note(dryRunLines(plan, deps.env, deps.cwd), "What it would do");
-      if (flags.verbose) ui.note(dryRunFiles(plan), "The files written outside the preset");
+      if (flags.verbose)
+        ui.note(dryRunFiles(plan, deps.cwd), "The files written outside the preset");
       ui.outro(
         flags.verbose
           ? "Dry run finished: nothing was written."

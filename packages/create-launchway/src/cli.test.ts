@@ -744,7 +744,6 @@ describe("--dry-run", () => {
     expect(
       s.events.filter((line) => !line.startsWith("aws sts") && !line.startsWith("gh ")),
     ).toEqual([]);
-    const target = path.join(cwd, "acme-platform");
     for (const line of [
       "Summary\n  Repository       acme-platform, in ",
       "What it would do\n  Dry run: nothing was written.\n",
@@ -759,8 +758,8 @@ describe("--dry-run", () => {
     const verbose = await session([...ALL_FLAGS, "--dry-run", "--verbose"], { reply: aws() });
     expect(verbose.code).toBe(0);
     for (const line of [
-      `  ${path.join(target.replace(cwd, verbose.cwd), "package.json")}:`,
-      `  ${path.join(target.replace(cwd, verbose.cwd), ".launchway", "profiles.local.json")}:`,
+      `  .${path.sep}${path.join("acme-platform", "package.json")}:`,
+      `  .${path.sep}${path.join("acme-platform", ".launchway", "profiles.local.json")}:`,
       '        "123456789012": "acme-devops",',
       "      minimumReleaseAgeStrict: true",
       "  The answers the preset gets:",

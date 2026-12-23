@@ -131,9 +131,11 @@ describe("dryRunLines", () => {
   });
 
   it("shows the files and the preset's answers only in dryRunFiles (--verbose)", () => {
-    const files = dryRunFiles(plan);
-    expect(files).toContain(`${path.join(TARGET, "package.json")}:`);
-    expect(files).toContain(`${path.join(TARGET, ".launchway", "profiles.local.json")}:`);
+    const files = dryRunFiles(plan, CWD);
+    expect(files).toContain(`.${path.sep}${path.join("acme-platform", "package.json")}:`);
+    expect(files).toContain(
+      `.${path.sep}${path.join("acme-platform", ".launchway", "profiles.local.json")}:`,
+    );
     expect(files).toContain('      "123456789012": "acme-devops",');
     expect(files).toContain("The answers the preset gets:");
     expect(dryRunLines(plan, {}, CWD).join("\n")).not.toContain("minimumReleaseAge");

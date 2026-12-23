@@ -165,9 +165,9 @@ export function dryRunLines(plan: Plan, env: NodeJS.ProcessEnv, cwd: string): st
 }
 
 /** The files written outside the preset and the preset's answers: the dry run with --verbose. */
-export function dryRunFiles(plan: Plan): string[] {
+export function dryRunFiles(plan: Plan, cwd: string): string[] {
   const file = (planned: PlannedFile) => [
-    `${path.join(plan.target, planned.path)}:`,
+    `${shownPath(path.join(plan.target, planned.path), cwd)}:`,
     ...planned.content
       .trimEnd()
       .split("\n")
@@ -253,7 +253,7 @@ async function step<T>(
   running: string,
   done: string,
   work: () => Promise<T>,
-  options: { timer?: boolean } = {},
+  options: { timer?: boolean; failed?: string } = {},
 ): Promise<T> {
   const progress = ui.progress(running, options);
   const started = performance.now();
@@ -262,7 +262,7 @@ async function step<T>(
     progress.done(ui.terminal ? done : `${done} (${duration(performance.now() - started)})`);
     return result;
   } catch (error) {
-    progress.fail(`${running} failed`);
+    progress.fail(options.failed ?? `${running} failed`);
     throw error;
   }
 }
@@ -319,7 +319,7 @@ export async function executePlan(plan: Plan, deps: CreateDeps): Promise<CreateR
         writeFileSync(file, plan.profilesFile.content);
       }
     },
-    { timer: true },
+    { timer: true, failed: "The @launchway/nx preset failed" },
   );
 
   const name = await deps.runner.run("git", ["config", "user.name"], {
@@ -348,13 +348,16 @@ export async function executePlan(plan: Plan, deps: CreateDeps): Promise<CreateR
       ],
     };
   }
-  await step(ui, "Making the first commit", "Made the first commit on main", async () => {
+  const commit = async () => {
     for (const command of plan.commit) {
       await run.run(
         command,
         `the repository is created; fix what the git hook reports (for example install gitleaks), then run in ${plan.target}: ${plan.commit.map(commandLine).join(" && ")}`,
       );
     }
+  };
+  await step(ui, "Making the first commit", "Made the first commit on main", commit, {
+    failed: "The first commit failed",
   });
   run.clean();
   return { committed: true, commitHelp: [] };
