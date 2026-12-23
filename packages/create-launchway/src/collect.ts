@@ -26,6 +26,11 @@ export interface AnswersFile extends LaunchwayAnswers {
 
 export interface Collected {
   readonly answers: LaunchwayAnswers;
+  /**
+   * Whether production is the last environment only because nothing said otherwise (no
+   * terminal, no --production, no environment named prod or production): the summary says so.
+   */
+  readonly productionDefaulted?: boolean;
   /** The AWS profile of each account that has one, by `devops` or environment name. */
   readonly profiles: Readonly<Record<string, string>>;
 }
@@ -78,6 +83,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODEOWNER = /^@[A-Za-z0-9](-?[A-Za-z0-9]){0,38}(\/[A-Za-z0-9._-]+)?$/;
 const DEFAULT_ENVIRONMENTS = ["staging", "prod"];
 const FOUR_ENVIRONMENTS = ["dev", "qa", "staging", "prod"];
+const SANDBOX_ENVIRONMENTS = ["dev", "qa", "staging", "sandbox", "prod"];
 const DEFAULT_REGION = "us-east-1";
 
 /** One account: devops (index 0) or an environment. */
@@ -109,6 +115,9 @@ function environmentsProblem(names: readonly string[]): string | undefined {
   if (duplicate !== undefined) return `${duplicate} is in the list twice.`;
   return undefined;
 }
+
+/** The environments named `prod` or `production`, which are production without asking. */
+const NAMED_PRODUCTION = new Set(["prod", "production"]);
 
 const emailProblem = (email: string) =>
   EMAIL.test(email) ? undefined : `"${email}" is not an email address.`;
@@ -181,9 +190,10 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   // 2. Environments.
   let environments = flags.environments ?? file.environments?.map((env) => env.name);
   if (environments === undefined && prompt) {
-    const choices: Option<"two" | "four" | "other">[] = [
+    const choices: Option<"two" | "four" | "sandbox" | "other">[] = [
       { value: "two", label: DEFAULT_ENVIRONMENTS.join(` ${ARROW} `) },
       { value: "four", label: FOUR_ENVIRONMENTS.join(` ${ARROW} `) },
+      { value: "sandbox", label: SANDBOX_ENVIRONMENTS.join(` ${ARROW} `) },
       { value: "other", label: "Another list", hint: "up to 8, in deployment order" },
     ];
     const picked = await prompt.select("Environments, in deployment order", choices, "two");
@@ -192,19 +202,90 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
         ? DEFAULT_ENVIRONMENTS
         : picked === "four"
           ? FOUR_ENVIRONMENTS
-          : splitList(
-              await prompt.text("Environments, in deployment order, separated by commas", {
-                placeholder: "dev, staging, prod",
-                check: (answer) => environmentsProblem(splitList(answer)),
-              }),
-            );
+          : picked === "sandbox"
+            ? SANDBOX_ENVIRONMENTS
+            : splitList(
+                await prompt.text("Environments, in deployment order, separated by commas", {
+                  placeholder: "dev, staging, prod",
+                  check: (answer) => environmentsProblem(splitList(answer)),
+                }),
+              );
   }
   environments ??= DEFAULT_ENVIRONMENTS;
   const envProblem = environmentsProblem(environments);
   if (envProblem !== undefined) throw new UsageError(`--environments: ${envProblem}`);
+  const names = environments;
   const fileEnvironments = new Map((file.environments ?? []).map((env) => [env.name, env]));
-  const slotNames = ["devops", ...environments];
-  checkSlotNames(flags, environments, slotNames);
+  const slotNames = ["devops", ...names];
+  checkSlotNames(flags, names, slotNames);
+
+  // Production: --production, the answers file, the one environment named prod or production,
+  // or a question (every environment, the last by default). Without a terminal: the last, and
+  // the summary says so; with both prod and production, --production is needed.
+  let production: string[];
+  let productionDefaulted = false;
+  const fromFile = names.filter((name) => fileEnvironments.get(name)?.production === true);
+  const named = names.filter((name) => NAMED_PRODUCTION.has(name));
+  if (flags.production !== undefined) {
+    if (!names.includes(flags.production)) {
+      throw new UsageError(
+        `--production ${flags.production}: ${flags.production} is not an environment here (${names.join(", ")}).`,
+      );
+    }
+    production = [flags.production];
+  } else if (fromFile.length > 0) {
+    production = fromFile;
+  } else if (named.length === 1) {
+    production = named;
+  } else if (named.length > 1 && flags.environments === undefined && file.environments) {
+    throw new UsageError(
+      `--answers: both prod and production are environments and neither has "production": true. Mark the production one in the file, or give --production prod or --production production.`,
+    );
+  } else if (prompt) {
+    production = [
+      await prompt.select(
+        `Which environment is production?\nIt serves real users: its deploys always need your approval, and its data gets deletion protection and backups.${named.length > 1 ? " Both prod and production are in the list: pick one." : ""}`,
+        names.map((name) => ({ value: name, label: name })),
+        named.length > 1 ? undefined : names.at(-1),
+      ),
+    ];
+  } else if (named.length > 1) {
+    throw new UsageError(
+      "--production: both prod and production are environments, so say which one is production: --production prod or --production production.",
+    );
+  } else {
+    production = [names.at(-1) as string];
+    productionDefaulted = true;
+  }
+
+  // Approvals: production always needs one; --approval, the answers file or a question adds
+  // others. Without a terminal, none.
+  const others = names.filter((name) => !production.includes(name));
+  let approvals: string[];
+  if (flags.approvals !== undefined) {
+    for (const name of flags.approvals) {
+      if (!names.includes(name)) {
+        throw new UsageError(
+          `--approval ${name}: ${name} is not an environment here (${names.join(", ")}).`,
+        );
+      }
+    }
+    // Production in the list changes nothing: it always needs approval.
+    approvals = others.filter((name) => flags.approvals?.includes(name));
+  } else if (file.environments !== undefined) {
+    approvals = others.filter((name) => fileEnvironments.get(name)?.approvalBefore === true);
+  } else if (prompt && others.length > 0) {
+    ui.info(
+      `${listed(production)} always ${production.length === 1 ? "needs" : "need"} your approval before ${production.length === 1 ? "it deploys" : "they deploy"}.`,
+    );
+    approvals = await prompt.multiselect(
+      "Which other environments also need your approval?\nNone is the default: they deploy as soon as the environment before them has passed.",
+      others.map((name) => ({ value: name, label: name })),
+      [],
+    );
+  } else {
+    approvals = [];
+  }
 
   // 3. Accounts.
   const profiles =
@@ -246,7 +327,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
     if (profile === undefined && accountText === undefined) {
       if (prompt) {
         introduce();
-        await askAccount(prompt, slot, slots, profiles, environments);
+        await askAccount(prompt, slot, slots, profiles, names);
       } else {
         const later = slot.allowLater ? "|later" : "";
         missing.push(
@@ -597,14 +678,16 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
       alertEmail: emails.get("devops") as string,
       budgetUsd: budgets.get("devops") as number,
     },
-    environments: slots.slice(1).map(
-      (slot): EnvironmentAnswers => ({
+    environments: slots.slice(1).map((slot): EnvironmentAnswers => {
+      return {
         name: slot.name,
+        ...(production.includes(slot.name) ? { production: true } : {}),
+        ...(approvals.includes(slot.name) ? { approvalBefore: true } : {}),
         ...(account(slot) === undefined ? {} : { account: account(slot) }),
         alertEmail: emails.get(slot.name) as string,
         budgetUsd: budgets.get(slot.name) as number,
-      }),
-    ),
+      };
+    }),
     codeowners: codeowners as string[],
     example,
   };
@@ -616,7 +699,12 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   }
   const chosen: Record<string, string> = {};
   for (const slot of slots) if (slot.profile !== undefined) chosen[slot.name] = slot.profile;
-  return { answers, profiles: chosen };
+  return { answers, profiles: chosen, ...(productionDefaulted ? { productionDefaulted } : {}) };
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function listed(items: readonly string[]): string {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
 /** Flags that name an account must name devops or one of the environments. */
@@ -736,6 +824,25 @@ export function readAnswersFile(file: string): Partial<AnswersFile> {
   if (value.environments !== undefined && !Array.isArray(value.environments)) {
     throw new UsageError(`--answers ${file}: "environments" must be a list.`);
   }
+  // What decides approvals and production is carried through exactly, or the file is refused:
+  // a value that can't be read is never dropped or guessed.
+  (value.environments ?? []).forEach((env: unknown, i) => {
+    if (env === null || typeof env !== "object" || Array.isArray(env)) {
+      throw new UsageError(`--answers ${file}: environments[${i}] must be an object.`);
+    }
+    const entry = env as Record<string, unknown>;
+    const label = `environments[${i}]${typeof entry.name === "string" ? ` (${entry.name})` : ""}`;
+    if (typeof entry.name !== "string") {
+      throw new UsageError(`--answers ${file}: ${label}: "name" must be a string.`);
+    }
+    for (const field of ["production", "approvalBefore"] as const) {
+      if (entry[field] !== undefined && typeof entry[field] !== "boolean") {
+        throw new UsageError(
+          `--answers ${file}: ${label}: "${field}" must be true or false, not ${JSON.stringify(entry[field])}.`,
+        );
+      }
+    }
+  });
   return value;
 }
 

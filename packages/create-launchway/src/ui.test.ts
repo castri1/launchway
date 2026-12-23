@@ -1,7 +1,9 @@
 import { Writable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
+import type { LaunchwayAnswers } from "@launchway/config";
 import { describe, expect, it } from "vitest";
-import { clackUi } from "./ui.ts";
+import { summaryLines } from "./summary.ts";
+import { clackUi, plainUi } from "./ui.ts";
 
 /** A terminal of `columns` columns that keeps what is written to it. */
 function screen(columns: number) {
@@ -67,5 +69,38 @@ describe("clackUi", () => {
     const verbose = screen(80);
     clackUi(verbose.stream, screen(80).stream, true).detail("aws sts get-caller-identity: expired");
     expect(verbose.lines().join("\n")).toContain("│  aws sts get-caller-identity: expired");
+  });
+});
+
+describe("the summary box in both renderers", () => {
+  it("fits 80 columns with long environment names, profiles and per-account alert addresses", () => {
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h"].map((letter) => `${letter.repeat(19)}x`);
+    const answers: LaunchwayAnswers = {
+      name: "acme-platform",
+      region: "us-east-1",
+      github: { owner: "acme", repo: "acme-platform" },
+      devops: { account: "123456789012", alertEmail: "aws-devops-alerts@example.net" },
+      environments: names.map((name, i) => ({
+        name,
+        account: `20000000000${i}`,
+        alertEmail: `aws-${name}@example.net`,
+        ...(i === 3 ? { approvalBefore: true } : {}),
+      })),
+      codeowners: ["@acme/platform"],
+    };
+    const profiles = Object.fromEntries(names.map((name) => [name, `${name}-admin`]));
+    const lines = summaryLines(answers, profiles, "/work/acme-platform", "/work");
+    // Without wrapping, the account rows are far wider than a terminal.
+    expect(Math.max(...lines.map((line) => line.length))).toBeGreaterThan(80);
+
+    const plain = screen(80);
+    plainUi(plain.stream, screen(80).stream, false).note(lines, "Summary");
+    const clack = screen(80);
+    clackUi(clack.stream, screen(80).stream, false).note(lines, "Summary");
+    for (const out of [plain, clack]) {
+      const shown = out.lines();
+      expect(shown.join("\n")).toContain("needs approval to deploy");
+      for (const line of shown) expect(line.length).toBeLessThanOrEqual(80);
+    }
   });
 });

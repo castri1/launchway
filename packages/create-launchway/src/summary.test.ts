@@ -33,6 +33,7 @@ describe("summaryLines", () => {
     expect(summaryLines(ANSWERS, PROFILES, TARGET, CWD)).toEqual([
       `Repository       acme-platform, in .${path.sep}acme-platform`,
       `Environments     staging ${ARROW} prod`,
+      "Production       prod",
       "Region           eu-west-1",
       "GitHub           acme/acme-platform",
       "Platform owners  @acme/platform",
@@ -66,8 +67,79 @@ describe("summaryLines", () => {
     expect(lines).toContain("Alerts to        a different address per account (below)");
     expect(lines).toContain("Example          yes, the orders domain");
     expect(lines).toContain("devops   -        123456789012  $20/month  aws-alerts@example.net");
-    expect(lines).toContain("prod     -        345678901234  $80/month  prod@example.net");
+    // A single environment is production, so it needs approval too.
+    expect(lines).toContain(
+      "prod     -        345678901234  $80/month  prod@example.net        needs approval to deploy",
+    );
     expect(lines.join("\n")).not.toContain("later");
+  });
+
+  it("marks every environment that needs approval, production wherever it is in the list", () => {
+    const env = (name: string, i: number) => ({
+      name,
+      account: `20000000000${i}`,
+      alertEmail: "aws-alerts@example.net",
+    });
+    const answers: LaunchwayAnswers = {
+      ...ANSWERS,
+      environments: [
+        env("dev", 1),
+        { ...env("qa", 2), approvalBefore: true },
+        env("staging", 3),
+        { ...env("prod", 4), production: true },
+        env("dr", 5),
+      ],
+    };
+    const lines = summaryLines(answers, {}, TARGET, CWD);
+    expect(lines).toContain(
+      `Environments     dev ${ARROW} qa ${ARROW} staging ${ARROW} prod ${ARROW} dr`,
+    );
+    expect(lines).toContain("Production       prod");
+    expect(lines.slice(lines.indexOf("Accounts, in deployment order:") + 1)).toEqual([
+      "Account  Profile  Account ID    Budget",
+      "devops   -        123456789012  $20/month",
+      "dev      -        200000000001  $50/month",
+      "qa       -        200000000002  $50/month  needs approval to deploy",
+      "staging  -        200000000003  $50/month",
+      "prod     -        200000000004  $50/month  needs approval to deploy",
+      "dr       -        200000000005  $50/month",
+    ]);
+  });
+
+  it("reads production from the config the answers become, and says when it is the default", () => {
+    const answers: LaunchwayAnswers = {
+      ...ANSWERS,
+      environments: [
+        { name: "staging", account: "200000000003", alertEmail: "aws-alerts@example.net" },
+        { name: "live", account: "200000000004", alertEmail: "aws-alerts@example.net" },
+      ],
+    };
+    // No production in the answers and no environment named prod: the last one is.
+    const lines = summaryLines(answers, {}, TARGET, CWD, { productionDefaulted: true });
+    const at = lines.findIndex((line) => line.startsWith("Production "));
+    expect(lines.slice(at, at + 2)).toEqual([
+      "Production       live (the last environment; --production chooses",
+      "                 another)",
+    ]);
+    expect(lines).toContain("live     -        200000000004  $50/month  needs approval to deploy");
+    expect(lines).toContain("staging  -        200000000003  $50/month");
+  });
+
+  it("wraps long answers under their label", () => {
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h"].map((letter) => letter.repeat(20));
+    const answers: LaunchwayAnswers = {
+      ...ANSWERS,
+      environments: names.map((name, i) => ({
+        name,
+        account: `20000000000${i}`,
+        alertEmail: "aws-alerts@example.net",
+      })),
+    };
+    const lines = summaryLines(answers, {}, TARGET, CWD);
+    const start = lines.findIndex((line) => line.startsWith("Environments "));
+    expect(lines[start + 1]).toMatch(/^ {17}\S/);
+    for (const line of lines.slice(0, lines.indexOf("")))
+      expect(line.length).toBeLessThanOrEqual(72);
   });
 });
 

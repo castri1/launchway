@@ -43,6 +43,27 @@ describe("parseFlags", () => {
     expect(flags.verbose).toBe(false);
   });
 
+  it("reads production and approvals", () => {
+    const flags = parseFlags([
+      "acme",
+      "--environments",
+      "dev,qa,staging,sandbox,prod",
+      "--production",
+      "prod",
+      "--approval",
+      "qa",
+      "--approval",
+      "staging",
+    ]);
+    expect(flags.environments).toEqual(["dev", "qa", "staging", "sandbox", "prod"]);
+    expect(flags.production).toBe("prod");
+    expect(flags.approvals).toEqual(["qa", "staging"]);
+    expect(USAGE).toMatch(/--production <env> {2,}The production environment/);
+    expect(USAGE).toMatch(/--approval <env> {2,}Another environment that needs approval/);
+    expect(USAGE).toContain("dev,qa,staging,sandbox,prod");
+    expect(USAGE).not.toContain("+");
+  });
+
   it("reads --verbose, which the help describes", () => {
     expect(parseFlags(["acme", "--verbose"]).verbose).toBe(true);
     expect(USAGE).toMatch(/--verbose {2,}Also show the details/);

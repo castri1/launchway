@@ -134,6 +134,8 @@ export const CTRL_C = "^C";
  * - confirm: "y", "n", or "" for the default.
  * - select: the start of one option's label (`acme-devops`, `Later`, `Enter`); "" takes the
  *   highlighted one. The options offered are recorded in `choices`.
+ * - multiselect: the labels of the options to check, separated by commas; "" takes the initial
+ *   ones (none by default). Recorded in `choices` too.
  * - `CTRL_C` stops, as Ctrl+C does.
  */
 export function scripted(
@@ -188,6 +190,24 @@ export function scripted(
           if (picked.length === 1) return (picked[0] as Option<T>).value;
           problem(
             `"${answer}" doesn't name one option of: ${options.map((o) => o.label).join(" | ")}`,
+          );
+        }
+      },
+      async multiselect<T>(message: string, options: readonly Option<T>[], initial?: readonly T[]) {
+        choices.push({
+          message,
+          options: options.map((o) => (o.hint === undefined ? o.label : `${o.label} (${o.hint})`)),
+        });
+        for (;;) {
+          const answer = next(message).trim();
+          if (answer === "") return [...(initial ?? [])];
+          const labels = answer.split(",").map((label) => label.trim());
+          const unknown = labels.filter((label) => !options.some((o) => o.label === label));
+          if (unknown.length === 0) {
+            return options.filter((o) => labels.includes(o.label)).map((o) => o.value);
+          }
+          problem(
+            `"${unknown.join(", ")}" doesn't name options of: ${options.map((o) => o.label).join(" | ")}`,
           );
         }
       },

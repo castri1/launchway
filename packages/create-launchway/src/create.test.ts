@@ -75,7 +75,7 @@ describe("creating the repository", () => {
           alertEmail: "aws-alerts@example.net",
           budgetUsd: 50,
         },
-        { name: "prod", alertEmail: "aws-alerts@example.net", budgetUsd: 50 },
+        { name: "prod", production: true, alertEmail: "aws-alerts@example.net", budgetUsd: 50 },
       ],
       codeowners: ["@acme/platform"],
       example: false,
@@ -199,7 +199,7 @@ describe("creating the repository", () => {
 
   it("asks before creating on a terminal, and writes nothing when the install can't start", async () => {
     const s = await session([...ALL_FLAGS], {
-      typed: ["", "", "", "", ""], // environments, region, budgets, example, confirm
+      typed: ["", "", "", "", "", ""], // environments, approvals, region, budgets, example, confirm
       reply: world({}, { "pnpm add": { status: 1, stderr: "ERR_PNPM_FETCH_404" } }),
     });
     expect(s.stdout).toContain("Create acme-platform in ");
@@ -221,7 +221,7 @@ describe("creating the repository", () => {
     const tmp = tempDir();
     const s = await session([...ALL_FLAGS, "--yes"], {
       tmp,
-      typed: ["", "", "", ""], // environments, region, budgets, example
+      typed: ["", "", "", "", ""], // environments, approvals, region, budgets, example
       reply: world({}),
     });
     expect(s.code).toBe(0);

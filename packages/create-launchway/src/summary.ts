@@ -7,7 +7,9 @@ import {
   COSTS_REGION,
   configFromAnswers,
   FREE_ITEMS,
+  isProduction,
   type LaunchwayAnswers,
+  needsApproval,
   USAGE_COSTS,
 } from "@launchway/config";
 import { ARROW, wrapWords } from "./ui.ts";
@@ -114,13 +116,16 @@ export const SUMMARY_TITLE = "Summary";
 
 /**
  * Every answer, to read before confirming: the repository, then each account in deployment order
- * with its profile, ID, budget and (when they differ) where its alerts go.
+ * with its profile, ID, budget and (when they differ) where its alerts go. Production and the
+ * approvals are read from the config the answers become (`configFromAnswers`), which is what
+ * the repository gets.
  */
 export function summaryLines(
   answers: LaunchwayAnswers,
   profiles: Readonly<Record<string, string>>,
   target: string,
   cwd: string,
+  options: { readonly productionDefaulted?: boolean | undefined } = {},
 ): string[] {
   const config = configFromAnswers(answers);
   const ids = answers.github.ids;
@@ -130,27 +135,44 @@ export function summaryLines(
       name: env.name,
       given: env.account,
       config: config.environments[i] as (typeof config.environments)[number],
-      approval: config.environments[i]?.approvalBefore === true,
+      approval: needsApproval(
+        config.environments[i] as (typeof config.environments)[number],
+        config.environments,
+      ),
     })),
   ];
   const emails = [...new Set(accounts.map((account) => account.config.alertEmail))];
   const oneEmail = emails.length === 1;
   const later = accounts.filter((account) => account.given === undefined);
+  const rows: [string, string][] = [
+    ["Repository", `${answers.name}, in ${shownPath(target, cwd)}`],
+    ["Environments", config.environments.map((env) => env.name).join(` ${ARROW} `)],
+    [
+      "Production",
+      `${config.environments
+        .filter((env) => isProduction(env, config.environments))
+        .map((env) => env.name)
+        .join(", ")}${
+        options.productionDefaulted === true
+          ? " (the last environment; --production chooses another)"
+          : ""
+      }`,
+    ],
+    ["Region", answers.region],
+    [
+      "GitHub",
+      `${answers.github.owner}/${answers.github.repo}${
+        ids === undefined ? "" : ` (owner ID ${ids.owner}, repository ID ${ids.repo})`
+      }`,
+    ],
+    ["Platform owners", answers.codeowners.join(" ")],
+    ["Alerts to", oneEmail ? (emails[0] as string) : "a different address per account (below)"],
+    ["Example", answers.example === true ? "yes, the orders domain" : "no"],
+  ];
+  // Each answer beside its label, wrapped under it when long (many or long environment names).
+  const labelWidth = Math.max(...rows.map(([label]) => label.length));
   return [
-    ...table([
-      ["Repository", `${answers.name}, in ${shownPath(target, cwd)}`],
-      ["Environments", answers.environments.map((env) => env.name).join(` ${ARROW} `)],
-      ["Region", answers.region],
-      [
-        "GitHub",
-        `${answers.github.owner}/${answers.github.repo}${
-          ids === undefined ? "" : ` (owner ID ${ids.owner}, repository ID ${ids.repo})`
-        }`,
-      ],
-      ["Platform owners", answers.codeowners.join(" ")],
-      ["Alerts to", oneEmail ? (emails[0] as string) : "a different address per account (below)"],
-      ["Example", answers.example === true ? "yes, the orders domain" : "no"],
-    ]),
+    ...rows.flatMap(([label, value]) => labelled(label, value, labelWidth)),
     "",
     "Accounts, in deployment order:",
     ...table([

@@ -120,7 +120,7 @@ export async function run(argv: readonly string[], deps: CliDeps): Promise<numbe
         ? undefined
         : readAnswersFile(path.resolve(deps.cwd, flags.answers));
     const configPath = awsConfigPath(deps.env, deps.home);
-    const { answers, profiles } = await collect({
+    const { answers, profiles, productionDefaulted } = await collect({
       flags,
       ...(file === undefined ? {} : { file }),
       ...(prompt === undefined ? {} : { prompt }),
@@ -146,7 +146,10 @@ export async function run(argv: readonly string[], deps: CliDeps): Promise<numbe
     const target = path.resolve(deps.cwd, answers.name);
     const where = shownPath(target, deps.cwd);
     const plan = planCreate(answers, profiles, target, version);
-    ui.note(summaryLines(answers, profiles, target, deps.cwd), SUMMARY_TITLE);
+    ui.note(
+      summaryLines(answers, profiles, target, deps.cwd, { productionDefaulted }),
+      SUMMARY_TITLE,
+    );
     ui.note(costLines(answers, flags.verbose), COSTS_TITLE);
 
     if (flags.dryRun) {

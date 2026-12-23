@@ -106,9 +106,16 @@ export const columnsOf = (stream: Writable) => (stream as { columns?: number }).
 
 const writeLine = (stream: Writable, text: string) => stream.write(`${text}\n`);
 
-/** Plain lines, for runs without a terminal. Errors go to `err`, prefixed like every error. */
+/** The width plain output is wrapped to: logs are often read on a terminal of 80 columns. */
+const PLAIN_WIDTH = 80;
+
+/**
+ * Plain lines, for runs without a terminal. Errors go to `err`, prefixed like every error. A
+ * box's lines are indented by two and wrapped to fit 80 columns, keeping their indentation.
+ */
 export function plainUi(out: Writable, err: Writable, verbose: boolean): Ui {
-  const indent = (lines: readonly string[]) => lines.map((line) => `  ${line}`.trimEnd());
+  const indent = (lines: readonly string[]) =>
+    lines.flatMap((line) => wrapWords(line, PLAIN_WIDTH - 2)).map((line) => `  ${line}`.trimEnd());
   return {
     terminal: false,
     verbose,
