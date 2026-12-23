@@ -91,13 +91,13 @@ describe("defaultProduction", () => {
   const names = (...list: string[]) => list.map((name) => ({ name }));
 
   it("is the one named prod or production, else the last, as isProduction falls back to", () => {
-    expect(defaultProduction(names("staging", "production"))).toBe("production");
-    expect(defaultProduction(names("prod", "dr"))).toBe("prod");
-    expect(defaultProduction(names("staging", "live"))).toBe("live");
+    expect(defaultProduction(names("staging", "production"))).toEqual(["production"]);
+    expect(defaultProduction(names("prod", "dr"))).toEqual(["prod"]);
+    expect(defaultProduction(names("staging", "live"))).toEqual(["live"]);
   });
 
-  it("is undefined when both prod and production are there", () => {
-    expect(defaultProduction(names("prod", "production"))).toBeUndefined();
+  it("is both when both prod and production are there", () => {
+    expect(defaultProduction(names("prod", "production"))).toEqual(["prod", "production"]);
   });
 });
 
@@ -154,16 +154,13 @@ describe("validateAnswers", () => {
       account: `20000000000${i}`,
       alertEmail: "aws@example.net",
     }));
-    expect(validateAnswers({ ...answers, environments })).toContain(
-      'Both "prod" and "production" are environments: say which one is production (--production <environment>, or production: true in the answers file).',
-    );
+    // Unmarked, both are production; marking only one leaves the other named like production.
+    expect(productionOf(environments)).toEqual(["prod", "production"]);
+    expect(validateAnswers({ ...answers, environments })).toEqual([]);
     const chosen = environments.map((e) => (e.name === "prod" ? { ...e, production: true } : e));
-    // "production" is then named like production but not marked: refused too.
     expect(validateAnswers({ ...answers, environments: chosen })).toEqual([
       expect.stringMatching(/^Environment "production" is named like production but isn't marked/),
     ]);
-    const both = environments.map((e) => (e.name === "staging" ? e : { ...e, production: true }));
-    expect(validateAnswers({ ...answers, environments: both })).toEqual([]);
     const odd = environments.map((env) => ({
       ...env,
       approvalBefore: "yes" as unknown as boolean,

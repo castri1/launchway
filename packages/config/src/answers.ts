@@ -24,8 +24,8 @@ export interface EnvironmentAnswers {
   /** Lowercase name, such as `staging`. */
   readonly name: string;
   /**
-   * Whether this environment is production. When no environment says so, the one named `prod`
-   * or `production` is, else the last one (`defaultProduction`).
+   * Whether this environment is production. When no environment says so, those named `prod`
+   * or `production` are, else the last one (`defaultProduction`).
    */
   readonly production?: boolean;
   /** Whether a person approves each deploy to this environment. Production always needs one. */
@@ -108,24 +108,23 @@ export function placeholderAccountId(index: number): string {
 }
 
 /**
- * The environment that is production when the answers don't say: the one named `prod` or
- * `production`, else the last one, which is what `isProduction` falls back to. Undefined when
- * both names are there: then the answers must say which (`production`).
+ * The environments that are production when the answers don't say: those named `prod` or
+ * `production` (both, when both are there: the config refuses one of them unmarked while the
+ * other is marked), else the last one, which is what `isProduction` falls back to.
  */
-export function defaultProduction(
-  environments: readonly { readonly name: string }[],
-): string | undefined {
-  const named = environments.filter((env) => env.name === "prod" || env.name === "production");
-  if (named.length > 1) return undefined;
-  return named[0]?.name ?? environments.at(-1)?.name;
+export function defaultProduction(environments: readonly { readonly name: string }[]): string[] {
+  const named = environments
+    .filter((env) => env.name === "prod" || env.name === "production")
+    .map((env) => env.name);
+  if (named.length > 0) return named;
+  const last = environments.at(-1)?.name;
+  return last === undefined ? [] : [last];
 }
 
 /** The names of the production environments of the answers: those marked, else `defaultProduction`. */
 export function productionOf(environments: readonly EnvironmentAnswers[]): string[] {
   const marked = environments.filter((env) => env.production === true).map((env) => env.name);
-  if (marked.length > 0) return marked;
-  const fallback = defaultProduction(environments);
-  return fallback === undefined ? [] : [fallback];
+  return marked.length > 0 ? marked : defaultProduction(environments);
 }
 
 /**
@@ -222,14 +221,6 @@ export function validateAnswers(answers: LaunchwayAnswers): string[] {
         problems.push(`Environment "${env.name}": ${field} must be true or false.`);
       }
     }
-  }
-  if (
-    !answers.environments.some((env) => env.production === true) &&
-    defaultProduction(answers.environments) === undefined
-  ) {
-    problems.push(
-      'Both "prod" and "production" are environments: say which one is production (--production <environment>, or production: true in the answers file).',
-    );
   }
   const missingIds = answers.environments.filter(
     (env, i) => env.account === undefined && i + 1 >= PLACEHOLDER_COUNT,
