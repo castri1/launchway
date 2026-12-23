@@ -1342,7 +1342,7 @@ Source → Build → staging → prod                       (one stage per envir
 | `Source` | `Source` (CodeConnections, GitHub) | The repository from `devops.github`, branch `main`. **No automatic trigger** (`DetectChanges: false`, no pipeline triggers): the GitHub Action starts each run with `--source-revisions actionName=Source,revisionType=COMMIT_ID,revisionValue=<sha>`. |
 | `Build` | `Build` (CodeBuild) | Installs the toolchain, runs lint, typecheck and test for the unit and every project it depends on, synthesizes every environment (cdk-nag runs), runs the template checks on its `cdk.out/`, and packages the deploy output. Runs once per run. |
 | `<env>` | `Deploy` (CodeBuild) | An environment that needs no approval: deploys its stacks from the Build output (`cdk deploy`). |
-| `<env>` | `Prepare` (CodeBuild), then `Approve` (manual), then `Deploy` (CodeBuild) | An environment with `approvalBefore`, and the last one (`needsApproval` in platform/config). See "Approvals" below. |
+| `<env>` | `Prepare` (CodeBuild), then `Approve` (manual), then `Deploy` (CodeBuild) | Production (`production: true` in platform/config, or the last environment when none has it), and any environment with `approvalBefore` (`needsApproval`). See "Approvals" below. |
 
 **Environments that don't exist yet:** A pipeline stops before the first environment whose account ID in `platform/config` is still a placeholder (111…, 222…, 333…). Such an ID may be someone else's real account, so no pipeline holds a role that could reach it, and a change never skips a missing environment to reach a later one. While prod is a placeholder, pipelines end at staging with no approval; filling in prod's account adds `prod`, with its approval, when the `platform-pipelines` pipeline next runs. See `deployableEnvironments` in platform/config.
 
@@ -3256,7 +3256,6 @@ import {
   deployableEnvironments,
   devops,
   environments,
-  getEnvironment,
   isPlaceholderAccountId,
   isProduction,
   needsApproval,
@@ -3306,10 +3305,17 @@ describe("the repository's environments", () => {
     }
   });
 
-  it("treat the last environment as production, with an approval before it", () => {
-    const last = getEnvironment(environments, "prod");
-    expect(isProduction(last, environments)).toBe(true);
-    expect(needsApproval(last, environments)).toBe(true);
+  // Production always needs an approval before it deploys; approvalBefore adds one elsewhere.
+  it("mark production, and the environments that need an approval before they deploy", () => {
+    const marks = environments.map((e) => [
+      e.name,
+      isProduction(e, environments),
+      needsApproval(e, environments),
+    ]);
+    expect(marks).toEqual([
+      ["staging", false, false],
+      ["prod", true, true],
+    ]);
   });
 
   // Pipelines stop before the first account that is still a placeholder, and before an
@@ -3406,7 +3412,12 @@ const allOff: SecuritySwitches = {
   orgPolicies: false,
 };
 
-/** The environments in deployment order. A change reaches them one after another. */
+/**
+ * The environments in deployment order. A change reaches them one after another. `production`
+ * marks the environments that serve real users: they always get an approval before they deploy,
+ * and their resources get deletion protection and backups. `approvalBefore` adds an approval
+ * before any other environment.
+ */
 export const environments: readonly EnvironmentConfig[] = [
   {
     name: "staging",
@@ -3434,6 +3445,7 @@ export const environments: readonly EnvironmentConfig[] = [
     nat: "none",
     security: allOff,
     projectApis: { attachWaf: false, mapToDomain: false },
+    production: true,
     approvalBefore: true,
     budget: { monthlyUsd: 100, email: prodEmail },
     alertEmail: prodEmail,
