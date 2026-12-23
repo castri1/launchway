@@ -44,7 +44,7 @@ pnpm check                          # lint, types, tests, synth with cdk-nag, re
 </p>
 
 `create-launchway` asks only what it can't know: the environments (`staging → prod` by default,
-or your own ordered list), the AWS account of devops and of each environment (picked from the
+or your own ordered list), which one is production and which others need an approval, the AWS account of devops and of each environment (picked from the
 profiles in `~/.aws/config`, or left for later), the region, the GitHub repository, the code
 owners, where alerts go and the monthly budgets. It prints what each account costs and asks
 before it writes anything. Then it prints the next steps: push, protect `main`, and have a person
@@ -53,6 +53,8 @@ set up the accounts from a laptop.
 | Flag | What it does |
 |---|---|
 | `--dry-run` | Shows the summary and the commands it would run; writes nothing |
+| `--environments <list>` | The environments in deployment order, such as `dev,qa,staging,sandbox,prod` |
+| `--production <env>`, `--approval <env>` | Which environment is production (default: the one named `prod` or `production`, else the last), and other environments that need an approval before they deploy |
 | `--example` | Adds the `orders` example domain: a TypeScript API and a Python worker sharing one event |
 | `--print-answers`, `--answers <file>`, `--yes` | Save the answers, review them, replay them without prompts (agents, CI) |
 | `--verbose` | Also shows AWS's and GitHub's own messages, each command, and the dry run's files |

@@ -58,7 +58,7 @@ launchwayApp({
 - **Every alarm notifies someone.** Every alarm a pattern creates sends to the SNS topic in
   `/platform/alerts/topic-arn`. `alarms: false` on a pattern creates none of its alarms; with
   it on every pattern of a stack, the stack reads no topic. See "Alarms and timeouts".
-- **Prod keeps data.** In the last environment, DynamoDB tables (`Table` and `TableV2`, on
+- **Prod keeps data.** In production (`isProduction`: the environments with `production: true`, or the last one), DynamoDB tables (`Table` and `TableV2`, on
   every replica) get deletion protection and point-in-time recovery unless set explicitly, and
   tables, global tables and SQS queues are retained when removed or replaced.
 
