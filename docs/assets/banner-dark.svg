@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="lw-title lw-desc">
+  <title id="lw-title">Launchway</title>
+  <desc id="lw-desc">Launchway: secure, agent-friendly AWS monorepos from one command. npx create-launchway my-platform</desc>
+  <defs>
+    <linearGradient id="lw-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3d5afe"/>
+      <stop offset="0.55" stop-color="#7c3aed"/>
+      <stop offset="1" stop-color="#c026d3"/>
+    </linearGradient>
+    <linearGradient id="lw-trail" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4f7bff"/>
+      <stop offset="0.55" stop-color="#9b5cff"/>
+      <stop offset="1" stop-color="#ff8a4c"/>
+    </linearGradient>
+    <linearGradient id="lw-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#121a2a"/>
+    </linearGradient>
+    <radialGradient id="lw-glow" cx="1080" cy="150" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7c5cff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#7c5cff" stop-opacity="0"/>
+    </radialGradient>
+    
+    <pattern id="lw-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.1" fill="#8b98b0" fill-opacity="0.12"/>
+    </pattern>
+    <linearGradient id="lw-runway" x1="690" y1="0" x2="846" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6b7790" stop-opacity="0"/>
+      <stop offset="1" stop-color="#6b7790" stop-opacity="0.7"/>
+    </linearGradient>
+    <clipPath id="lw-clip"><rect x="1" y="1" width="1278" height="318" rx="23"/></clipPath>
+  </defs>
+  
+  <rect x="0.5" y="0.5" width="1279" height="319" rx="24" fill="url(#lw-bg)" stroke="#262f3d"/>
+  <rect x="0.5" y="0.5" width="1279" height="319" rx="24" fill="url(#lw-dots)"/>
+  <g clip-path="url(#lw-clip)">
+    <rect x="600" y="-200" width="900" height="700" fill="url(#lw-glow)"/>
+    <!-- runway, in perspective, ending where the launch path starts -->
+    <path d="M 690 262 L 846 262" stroke="url(#lw-runway)" stroke-width="3" stroke-dasharray="12 10" stroke-linecap="round"/>
+    <!-- launch path -->
+    <path d="M 862 262 C 960 262 1032 236 1086 176 S 1168 70 1222 54" fill="none" stroke="url(#lw-trail)" stroke-width="14" stroke-linecap="round" stroke-opacity="0.18"/>
+    <path d="M 862 262 C 960 262 1032 236 1086 176 S 1168 70 1222 54" fill="none" stroke="url(#lw-trail)" stroke-width="4" stroke-linecap="round"/>
+    
+    <circle cx="862" cy="262" r="8" fill="#0d1117" stroke="#4f7bff" stroke-width="4"/>
+    <text x="862" y="296" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="600" letter-spacing="2" fill="#9aa6ba">CHECKS</text>
+    <circle cx="1086" cy="176" r="8" fill="#0d1117" stroke="#9b5cff" stroke-width="4"/>
+    <text x="1066" y="168" text-anchor="end" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="600" letter-spacing="2" fill="#9aa6ba">STAGING</text>
+    <circle cx="1222" cy="54" r="11" fill="#0d1117" stroke="#ff8a4c" stroke-width="4"/>
+    <text x="1200" y="50" text-anchor="end" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="600" letter-spacing="2" fill="#9aa6ba">PROD</text>
+  </g>
+  
+  <g transform="translate(72 82) scale(1.0333333333333334)">
+    <rect width="120" height="120" rx="30" fill="url(#lw-tile)"/>
+    <rect x="1" y="1" width="118" height="118" rx="29" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2"/>
+    <path d="M30 104 L50 50" stroke="#ffffff" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round"/>
+    <path d="M90 104 L70 50" stroke="#ffffff" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round"/>
+    <path d="M60 103 L60 93 M60 84 L60 76 M60 68 L60 62" stroke="#ffffff" stroke-opacity="0.8" stroke-width="6" stroke-linecap="round"/>
+    <path d="M60 62 C60 40 72 26 94 22" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="95" cy="22" r="8.5" fill="#ffb27a"/>
+    <circle cx="95" cy="22" r="8.5" fill="none" stroke="#ffffff" stroke-width="3"/>
+  </g>
+  <text x="226" y="160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="84" font-weight="700" letter-spacing="-2.5" fill="#f0f4fa">Launchway</text>
+  <text x="229" y="200" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="25" font-weight="400" fill="#9aa6ba">Secure, agent-friendly AWS monorepos. One command.</text>
+  <g transform="translate(229 226)">
+    <rect width="404" height="44" rx="12" fill="#1a2232" stroke="#2b3546"/>
+    <text x="20" y="28.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="18" fill="#8ea2ff">$</text>
+    <text x="40" y="28.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="18" fill="#dfe6f2">npx create-launchway my-platform</text>
+  </g>
+</svg>
