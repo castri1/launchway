@@ -39,6 +39,10 @@ cd my-platform
 pnpm check                          # lint, types, tests, synth with cdk-nag, repository checks
 ```
 
+<p align="center">
+  <img alt="create-launchway in a terminal, shortened: pick the environments; pick each account's AWS profile, the likely match first; an expired AWS sign-in shows the aws sso login command, then retry; the summary of the answers; the repository created with its first commit." src="docs/assets/cli-demo.svg" width="100%">
+</p>
+
 `create-launchway` asks only what it can't know: the environments (`staging → prod` by default,
 or your own ordered list), the AWS account of devops and of each environment (picked from the
 profiles in `~/.aws/config`, or left for later), the region, the GitHub repository, the code
@@ -48,9 +52,10 @@ set up the accounts from a laptop.
 
 | Flag | What it does |
 |---|---|
-| `--dry-run` | Shows the summary, the commands and the files; writes nothing |
+| `--dry-run` | Shows the summary and the commands it would run; writes nothing |
 | `--example` | Adds the `orders` example domain: a TypeScript API and a Python worker sharing one event |
 | `--print-answers`, `--answers <file>`, `--yes` | Save the answers, review them, replay them without prompts (agents, CI) |
+| `--verbose` | Also shows AWS's and GitHub's own messages, each command, and the dry run's files |
 | `--help` | Every flag |
 
 **You need** Node.js 26 or later, [pnpm](https://pnpm.io/installation),

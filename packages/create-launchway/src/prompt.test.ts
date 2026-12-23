@@ -1,51 +1,91 @@
 import { PassThrough, Writable } from "node:stream";
+import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it } from "vitest";
-import { InputEnded, linePrompt } from "./prompt.ts";
+import { Cancelled, clackPrompt } from "./prompt.ts";
 
-function output() {
+const ENTER = "\r";
+const DOWN = "\u001b[B";
+const BACKSPACE = "\u007f";
+const CTRL_C = "\u0003";
+
+/** clack on a fake terminal: keys are typed once the question is drawn. */
+function terminal() {
+  const input = new PassThrough();
   const chunks: string[] = [];
-  const stream = new Writable({
+  const output = new Writable({
     write(chunk, _encoding, done) {
       chunks.push(String(chunk));
       done();
     },
   });
-  return { stream, text: () => chunks.join("") };
+  return {
+    prompt: clackPrompt(input, output),
+    /** Types each key in turn, letting clack redraw between them. */
+    async type(...keys: string[]) {
+      for (const key of keys) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        input.write(key);
+      }
+    },
+    text: () => stripVTControlCharacters(chunks.join("")),
+  };
 }
 
-describe("linePrompt", () => {
-  it("waits for each line, shows the default and takes it on Enter", async () => {
-    const input = new PassThrough();
-    const out = output();
-    const prompt = linePrompt(input, out.stream);
-    const answer = prompt.ask("Region", { default: "us-east-1" });
-    input.write("\n");
-    expect(await answer).toBe("us-east-1");
-    const choice = prompt.choose("Pick:", [
-      { label: "a", value: 1 },
-      { label: "b", value: 2 },
-    ]);
-    input.write("9\n2\n");
-    expect(await choice).toBe(2);
-    prompt.close();
-    expect(out.text()).toBe(
-      "Region [us-east-1]: \nPick:\n  1. a\n  2. b\nChoose a number: 9\n  Type a number from 1 to 2.\nPick:\n  1. a\n  2. b\nChoose a number: 2\n",
-    );
+describe("clackPrompt", () => {
+  it("selects with the arrow keys, starting at the given option", async () => {
+    const t = terminal();
+    const options = [
+      { value: "a", label: "staging → prod" },
+      { value: "b", label: "dev → qa → staging → prod" },
+      { value: "c", label: "Another list", hint: "up to 8" },
+    ];
+    const answer = t.prompt.select("Environments, in deployment order", options, "b");
+    await t.type(DOWN, ENTER);
+    await expect(answer).resolves.toBe("c");
+    expect(t.text()).toContain("Environments, in deployment order");
+    expect(t.text()).toContain("dev → qa → staging → prod");
+
+    const again = terminal();
+    const first = again.prompt.select("Again", options, "b");
+    await again.type(ENTER);
+    await expect(first).resolves.toBe("b");
   });
 
-  it("stops on Ctrl+C on a terminal instead of waiting", async () => {
-    const input = Object.assign(new PassThrough(), { isTTY: true });
-    const prompt = linePrompt(input, output().stream);
-    const answer = prompt.confirm("Go on?", true);
-    input.write("\u0003");
-    await expect(answer).rejects.toThrow("stopped (Ctrl+C). Nothing was created.");
+  it("takes the default on Enter, and asks again after a problem", async () => {
+    const t = terminal();
+    const region = t.prompt.text("AWS region for every account", { default: "eu-west-1" });
+    await t.type(ENTER);
+    await expect(region).resolves.toBe("eu-west-1");
+
+    const name = t.prompt.text("Repository name", {
+      placeholder: "acme-platform",
+      check: (answer) => (answer === "good" ? undefined : `"${answer}" is not good.`),
+    });
+    await t.type("bad", ENTER, BACKSPACE, BACKSPACE, BACKSPACE, "good", ENTER);
+    await expect(name).resolves.toBe("good");
+    expect(t.text()).toContain('"bad" is not good.');
+    expect(t.text()).toContain("acme-platform");
   });
 
-  it("stops when the input ends before an answer", async () => {
-    const input = new PassThrough();
-    const prompt = linePrompt(input, output().stream);
-    const answer = prompt.ask("Name");
-    input.end();
-    await expect(answer).rejects.toBeInstanceOf(InputEnded);
+  it("answers yes or no", async () => {
+    const t = terminal();
+    const keep = t.prompt.confirm("Keep these monthly budgets?\nA budget is free.", true);
+    await t.type(ENTER);
+    await expect(keep).resolves.toBe(true);
+    const example = t.prompt.confirm("Add the orders example?", false);
+    await t.type("y");
+    await expect(example).resolves.toBe(true);
+    expect(t.text()).toContain("A budget is free.");
+  });
+
+  it("throws Cancelled on Ctrl+C", async () => {
+    const t = terminal();
+    const answer = t.prompt.text("GitHub owner");
+    await t.type(CTRL_C);
+    await expect(answer).rejects.toBeInstanceOf(Cancelled);
+    const choice = terminal();
+    const picked = choice.prompt.select("What next?", [{ value: 1, label: "Retry" }]);
+    await choice.type(CTRL_C);
+    await expect(picked).rejects.toThrow("Stopped. Nothing was created.");
   });
 });

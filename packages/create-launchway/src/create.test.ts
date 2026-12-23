@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Reply } from "@launchway/platform-shared/testing";
 import { describe, expect, it } from "vitest";
 import type { AnswersFile } from "./collect.ts";
-import { ALL_FLAGS, listTree, NO_GH, session, signsInTo, tempDir } from "./test-helpers.ts";
+import { ALL_FLAGS, flat, listTree, NO_GH, session, signsInTo, tempDir } from "./test-helpers.ts";
 import { ownVersion } from "./versions.ts";
 
 const VERSION = ownVersion();
@@ -108,14 +108,18 @@ describe("creating the repository", () => {
     ).toEqual({ "123456789012": "acme-devops", "234567890123": "acme-staging" });
 
     for (const line of [
-      `Created ${target}, with its first commit on main.`,
-      "  cd acme-platform",
+      "Creating acme-platform in ./acme-platform with create-launchway",
+      "Installing Nx and @launchway/nx…\n$ pnpm add -D",
+      "  Installed Nx and @launchway/nx (",
+      "  Wrote the repository (",
+      "  Made the first commit on main (",
+      "Created acme-platform in ./acme-platform, with its first commit on main.",
+      "       cd acme-platform\n       pnpm check\n",
       "       gh repo create acme/acme-platform --private --source . --push",
-      "  2. Fill in the account IDs left for later (prod) in platform/config/environments.ts,",
-      "       pnpm account:bootstrap devops",
-      "       pnpm account:deploy devops",
-      "       pnpm account:bootstrap staging",
-      "       pnpm account:deploy prod",
+      "  2. Fill in the account IDs left for later (prod) in\n     platform/config/environments.ts,",
+      "       pnpm account:bootstrap devops && pnpm account:deploy devops",
+      "       pnpm account:bootstrap staging && pnpm account:deploy staging",
+      "       pnpm account:bootstrap prod && pnpm account:deploy prod",
     ]) {
       expect(s.stdout).toContain(line);
     }
@@ -137,7 +141,7 @@ describe("creating the repository", () => {
       type: "pull_request",
       parameters: { required_approving_review_count: 1, require_code_owner_review: true },
     });
-    expect(steps).toContain(
+    expect(flat(steps)).toContain(
       "Without it CODEOWNERS is only advisory, and any push to main starts the pipelines.",
     );
     // gh wasn't there, so the IDs are unknown: how to check whether they are needed, and add them.
@@ -154,13 +158,17 @@ describe("creating the repository", () => {
     expect(s.code).toBe(0);
     expect(s.events.slice(-2)).toEqual(["git config user.name", "git config user.email"]);
     expect(s.stdout).toContain(
-      "No first commit: git doesn't know who you are. Set your name and email, then commit:",
+      "Warning: No first commit: git doesn't know who you are (user.name and user.email).",
     );
-    expect(s.stdout).toContain('git config --global user.email "you@example.com"');
-    expect(s.stdout).toContain(
+    expect(s.stdout).toContain("(not committed yet).");
+    // How to commit comes after the result, before the next steps.
+    const help = s.stdout.slice(s.stdout.indexOf("(not committed yet)."));
+    expect(help).toContain("Set your name and email, then make the first commit:");
+    expect(help).toContain('git config --global user.email "you@example.com"');
+    expect(help).toContain(
       `git add -A && git commit -m "Initial commit from create-launchway ${VERSION}"`,
     );
-    expect(s.stdout).toContain("(not committed yet; see above)");
+    expect(help.indexOf("Set your name")).toBeLessThan(help.indexOf("Next steps:"));
   });
 
   it("removes the temporary answers file when the preset fails, and says what to do", async () => {
@@ -196,7 +204,32 @@ describe("creating the repository", () => {
     });
     expect(s.stdout).toContain("Create acme-platform in ");
     expect(s.code).toBe(1);
+    // On a terminal the programs' output goes to a log, kept when one fails: the error shows
+    // the failing command, the end of its output and where the log is.
+    expect(s.stdout).toContain("Installing Nx and @launchway/nx failed");
+    expect(s.stderr).toContain(`\`pnpm add -D nx@24.1.1 @launchway/nx@${VERSION}\` failed in`);
     expect(s.stderr).toContain("ERR_PNPM_FETCH_404");
     expect(s.stderr).toContain("npm_config_registry");
+    const log = /Full log: (\S+)/.exec(flat(s.stderr))?.[1] as string;
+    expect(readFileSync(log, "utf8")).toContain(
+      `$ pnpm add -D nx@24.1.1 @launchway/nx@${VERSION}\nERR_PNPM_FETCH_404`,
+    );
+    expect(s.calls.find((call) => call.line.startsWith("pnpm add"))?.options.capture).toBe(true);
+  });
+
+  it("removes the log on a terminal when everything worked", async () => {
+    const tmp = tempDir();
+    const s = await session([...ALL_FLAGS, "--yes"], {
+      tmp,
+      typed: ["", "", "", ""], // environments, region, budgets, example
+      reply: world({}),
+    });
+    expect(s.code).toBe(0);
+    expect(listTree(tmp)).toEqual([]);
+    expect(s.stdout).toContain("◇  Wrote the repository");
+    expect(s.stdout).toContain(
+      "└  Created acme-platform in ./acme-platform, with its first commit on main.",
+    );
+    expect(s.stdout).toContain("\nNext steps:\n");
   });
 });

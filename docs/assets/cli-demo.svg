@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 1137" width="760" height="1137" role="img" aria-labelledby="t d">
+<title id="t">create-launchway in a terminal</title>
+<desc id="d">The questions of npx create-launchway, shortened: the environments, an AWS account picked from the profiles with the likely match first, an expired AWS sign-in with the command to sign in again and a retry, the summary of the answers, and the repository created with its first commit.</desc>
+<rect width="760" height="1137" rx="10" fill="#16171f"/>
+<rect width="760" height="32" rx="10" fill="#20222c"/>
+<rect y="22" width="760" height="10" fill="#20222c"/>
+<circle cx="20" cy="16" r="6" fill="#ff5f57"/><circle cx="40" cy="16" r="6" fill="#febc2e"/><circle cx="60" cy="16" r="6" fill="#28c840"/>
+<text x="380.0" y="20.5" text-anchor="middle" fill="#8a90a8" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5">~ npx create-launchway acme-platform</text>
+<g font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono','DejaVu Sans Mono',monospace" font-size="13.5" fill="#d4d8e8" style="white-space:pre" xml:space="preserve">
+<text x="22" y="65.5" xml:space="preserve"><tspan fill="#737a99">┌</tspan><tspan>  </tspan><tspan fill="#eef0f8" font-weight="700">create-launchway</tspan><tspan fill="#8b91a8"> 0.2.0</tspan></text>
+<text x="22" y="83.0" xml:space="preserve"><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="100.5" xml:space="preserve"><tspan fill="#9ece6a">◇</tspan><tspan>  Repository name (also the folder it creates)</tspan></text>
+<text x="22" y="118.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan fill="#8b91a8">  acme-platform</tspan></text>
+<text x="22" y="135.5" xml:space="preserve"><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="153.0" xml:space="preserve"><tspan fill="#7dcfff">◆</tspan><tspan>  Environments, in deployment order</tspan></text>
+<text x="22" y="170.5" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan>  </tspan><tspan fill="#9ece6a">●</tspan><tspan> staging → prod</tspan></text>
+<text x="22" y="188.0" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan fill="#8b91a8">  ○ dev → qa → staging → prod</tspan></text>
+<text x="22" y="205.5" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan fill="#8b91a8">  ○ Another list</tspan></text>
+<text x="22" y="223.0" xml:space="preserve"><tspan fill="#7dcfff">└</tspan></text>
+<text x="22" y="240.5" xml:space="preserve"><tspan fill="#8b91a8">  ⋯</tspan></text>
+<text x="22" y="258.0" xml:space="preserve"><tspan fill="#7aa2f7">●</tspan><tspan>  Pick the AWS account of devops and of each environment from the 4 profiles</tspan></text>
+<text x="22" y="275.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  in ~/.aws/config.</tspan></text>
+<text x="22" y="293.0" xml:space="preserve"><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="310.5" xml:space="preserve"><tspan fill="#7dcfff">◆</tspan><tspan>  AWS account for staging</tspan></text>
+<text x="22" y="328.0" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan>  </tspan><tspan fill="#9ece6a">●</tspan><tspan> acme-staging  222222222222 </tspan><tspan fill="#8b91a8">(likely match)</tspan></text>
+<text x="22" y="345.5" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan fill="#8b91a8">  ○ acme-prod     333333333333</tspan></text>
+<text x="22" y="363.0" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan fill="#8b91a8">  ○ sandbox       account ID unknown until sign-in</tspan></text>
+<text x="22" y="380.5" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan fill="#8b91a8">  ○ Enter an account ID</tspan></text>
+<text x="22" y="398.0" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan fill="#8b91a8">  ○ Later</tspan></text>
+<text x="22" y="415.5" xml:space="preserve"><tspan fill="#7dcfff">└</tspan></text>
+<text x="22" y="433.0" xml:space="preserve"><tspan fill="#8b91a8">  ⋯</tspan></text>
+<text x="22" y="450.5" xml:space="preserve"><tspan fill="#e0af68">▲</tspan><tspan>  The AWS sign-in has expired for acme-devops (devops), acme-staging</tspan></text>
+<text x="22" y="468.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  (staging) and acme-prod (prod). To sign in again, run:</tspan></text>
+<text x="22" y="485.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan fill="#7dcfff">    aws sso login --profile acme-devops</tspan></text>
+<text x="22" y="503.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  One login covers all 3: they share the sign-in session acme.</tspan></text>
+<text x="22" y="520.5" xml:space="preserve"><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="538.0" xml:space="preserve"><tspan fill="#7dcfff">◆</tspan><tspan>  What next?</tspan></text>
+<text x="22" y="555.5" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan>  </tspan><tspan fill="#9ece6a">●</tspan><tspan> Retry the sign-in check </tspan><tspan fill="#8b91a8">(after signing in)</tspan></text>
+<text x="22" y="573.0" xml:space="preserve"><tspan fill="#7dcfff">│</tspan><tspan fill="#8b91a8">  ○ Continue without checking</tspan></text>
+<text x="22" y="590.5" xml:space="preserve"><tspan fill="#7dcfff">└</tspan></text>
+<text x="22" y="608.0" xml:space="preserve"><tspan fill="#8b91a8">  ⋯</tspan></text>
+<text x="22" y="625.5" xml:space="preserve"><tspan fill="#9ece6a">◇</tspan><tspan>  Signed in: acme-devops → 111111111111, acme-staging → 222222222222,</tspan></text>
+<text x="22" y="643.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  acme-prod → 333333333333</tspan></text>
+<text x="22" y="660.5" xml:space="preserve"><tspan fill="#8b91a8">  ⋯</tspan></text>
+<text x="22" y="678.0" xml:space="preserve"><tspan fill="#9ece6a">◇</tspan><tspan>  Summary </tspan><tspan fill="#737a99">──────────────────────────────────────────────────────────────────╮</tspan></text>
+<text x="22" y="695.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>                                                                            </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="713.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  Repository       acme-platform, in ./acme-platform                        </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="730.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  Environments     staging → prod                                           </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="748.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  Region           eu-west-1                                                </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="765.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  GitHub           acme/acme-platform                                       </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="783.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  Platform owners  @acme/platform                                           </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="800.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  Alerts to        aws-alerts@example.com                                   </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="818.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>                                                                            </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="835.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan fill="#8b91a8">  Account  Profile       Account ID    Budget                               </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="853.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  devops   acme-devops   111111111111  $20/month                            </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="870.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  staging  acme-staging  222222222222  $50/month                            </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="888.0" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>  prod     acme-prod     333333333333  $50/month  needs approval to deploy  </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="905.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan>                                                                            </tspan><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="923.0" xml:space="preserve"><tspan fill="#737a99">├</tspan><tspan fill="#737a99">────────────────────────────────────────────────────────────────────────────╯</tspan></text>
+<text x="22" y="940.5" xml:space="preserve"><tspan fill="#8b91a8">  ⋯</tspan></text>
+<text x="22" y="958.0" xml:space="preserve"><tspan fill="#9ece6a">◇</tspan><tspan>  Create acme-platform in ./acme-platform?</tspan></text>
+<text x="22" y="975.5" xml:space="preserve"><tspan fill="#737a99">│</tspan><tspan fill="#8b91a8">  Yes</tspan></text>
+<text x="22" y="993.0" xml:space="preserve"><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="1010.5" xml:space="preserve"><tspan fill="#9ece6a">◇</tspan><tspan>  Installed Nx and @launchway/nx </tspan><tspan fill="#8b91a8">[14s]</tspan></text>
+<text x="22" y="1028.0" xml:space="preserve"><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="1045.5" xml:space="preserve"><tspan fill="#9ece6a">◇</tspan><tspan>  Wrote the repository </tspan><tspan fill="#8b91a8">[1m 52s]</tspan></text>
+<text x="22" y="1063.0" xml:space="preserve"><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="1080.5" xml:space="preserve"><tspan fill="#9ece6a">◇</tspan><tspan>  Made the first commit on main</tspan></text>
+<text x="22" y="1098.0" xml:space="preserve"><tspan fill="#737a99">│</tspan></text>
+<text x="22" y="1115.5" xml:space="preserve"><tspan fill="#737a99">└</tspan><tspan>  Created acme-platform in ./acme-platform, with its first commit on main.</tspan></text>
+</g>
+</svg>

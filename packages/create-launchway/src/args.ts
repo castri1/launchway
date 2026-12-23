@@ -32,8 +32,10 @@ Running:
   --answers <file.json>            Read the answers from a file (what --print-answers writes);
                                    flags override it.
   --print-answers                  Print the collected answers as JSON and exit; create nothing.
-  --dry-run                        Show the summary, the commands and the files; write nothing.
+  --dry-run                        Show the summary and what it would create; write nothing.
   --yes                            Create without asking for confirmation.
+  --verbose                        Also show the details: AWS's and gh's own messages, each
+                                   command as it runs, the dry run's files and answers.
   -h, --help                       Show this help.
   -v, --version                    Show the version.
 
@@ -86,6 +88,7 @@ export interface Flags {
   readonly printAnswers: boolean;
   readonly dryRun: boolean;
   readonly yes: boolean;
+  readonly verbose: boolean;
   readonly help: boolean;
   readonly version: boolean;
 }
@@ -107,6 +110,7 @@ const OPTIONS = {
   "print-answers": { type: "boolean" },
   "dry-run": { type: "boolean" },
   yes: { type: "boolean", short: "y" },
+  verbose: { type: "boolean" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
@@ -217,6 +221,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     printAnswers: values["print-answers"] === true,
     dryRun: values["dry-run"] === true,
     yes: values.yes === true,
+    verbose: values.verbose === true,
     help: values.help === true,
     version: values.version === true,
   };

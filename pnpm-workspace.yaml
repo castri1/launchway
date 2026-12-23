@@ -26,6 +26,8 @@ catalog:
   "@aws-sdk/client-eventbridgev2": 3.1194.0
   "@aws-sdk/lib-dynamodb": 3.1194.0
   "@biomejs/biome": 2.6.11
+  # The prompts, spinners and boxes of create-launchway on a terminal.
+  "@clack/prompts": 1.9.0
   "@modelcontextprotocol/sdk": 1.32.3
   "@nx/devkit": 24.1.1
   "@nx/js": 24.1.1
