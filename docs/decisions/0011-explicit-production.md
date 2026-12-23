@@ -39,10 +39,11 @@ and the risk of deploying different commits: more than the need justifies.
   environment, as before. New repositories write both `production: true` and
   `approvalBefore: true` on production, so production keeps its approval if one of the two is
   removed by mistake.
-- **The CLI.** The environment named `prod` or `production` is production without a question;
-  otherwise the CLI asks which one is (`--production`), defaulting to the last, which is what
-  the config falls back to. With both names it asks on a terminal; without one, or from an
-  answers file that marks neither, it refuses until `--production` or a mark says which. It then
+- **The CLI.** The environments named `prod` or `production` are production without a
+  question (both, when both are there); otherwise the CLI asks which one is (`--production`),
+  defaulting to the last, which is what the config falls back to. Since the config refuses an
+  environment with one of those names left unmarked while another is marked, the CLI refuses
+  (exit code 2) a `--production` or an answers file that chooses another one. It then
   asks which other environments need an approval (`--approval`), none by default. Flags replace
   the answers file's production marks and approvals.
 - **Pipelines and release tools are unchanged.** They read `isProduction()` and
