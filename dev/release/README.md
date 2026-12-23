@@ -7,13 +7,18 @@ OIDC token, so no npm token exists anywhere) and **provenance** (each version li
 and the workflow run that built it). The owner approves every publish. The decision is in
 [`docs/decisions/0009-publishing.md`](../../docs/decisions/0009-publishing.md).
 
-Nobody publishes from a laptop, and agents never publish. `dev/release/publish.ts` refuses
+Nobody publishes from a laptop. An agent pushes a release tag or approves a publish run only
+with `pnpm packages:release … --confirm v<version>`, after the owner's explicit yes to that
+version (AGENTS.md, hard rule 1). `dev/release/publish.ts` refuses
 npmjs unless it runs in `publish.yml` for a `v*` tag, with provenance.
 
 ## Releasing a version
 
-`pnpm packages:release` runs each step below for you, in a terminal (`setup`, `tag` and `approve`
-are for a person: they ask before acting and refuse to run under an agent):
+`pnpm packages:release` runs each step below for you. `setup` is for the owner, in a terminal.
+`tag` and `approve` ask before acting; `--confirm v<version>` (the exact tag) answers yes instead,
+which is how an agent runs them, remotely, after the owner's yes to that version in the
+conversation. Every check runs either way. The owner can also approve the run on GitHub, from the
+app or the website:
 
 ```bash
 pnpm packages:release setup            # once: every package exists and trusts publish.yml
@@ -132,7 +137,7 @@ again for the new name, and `repository` in the root `package.json` changed, sin
 | `version.ts`, `versions.ts` | `pnpm packages:version`; the version rules (semver, above 0.0.0, lockstep) |
 | `pack.ts` | Builds and packs every package with `pnpm pack` into a folder (as `pnpm check:packages` does) and scans the tarballs with the general rules; never reads `LAUNCHWAY_PRIVATE_VALUES` |
 | `scan.ts` | `--tarballs <dir>`: scans the tarballs with the general rules, plus `LAUNCHWAY_PRIVATE_VALUES` when it is set (`../private-values.ts`, `../tarball.ts`; Node.js built-ins only), in publish.yml's `scan` job |
-| `release.ts` | `pnpm packages:release`: the owner's steps above (`setup`, `prepare`, `tag`, `approve`, `status`), with npm, git and gh |
+| `release.ts` | `pnpm packages:release`: the steps above (`setup`, `prepare`, `tag`, `approve`, `status`), with npm, git and gh |
 | `publish.ts` | `check-tag <tag>`; `publish --tarballs <dir> --registry <url> [--provenance]`: `pnpm publish <tarball>` for each, dependencies first, skipping versions already published as the same tarball and refusing any published as another |
 | `.github/workflows/publish.yml` | The three jobs above |
 

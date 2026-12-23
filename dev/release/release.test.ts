@@ -6,6 +6,7 @@ import {
   hasPublisher,
   parseTrustList,
   REQUIRED_CHECKS,
+  refuseConfirm,
   refuseTagging,
   type TagState,
 } from "./release.ts";
@@ -105,5 +106,14 @@ describe("refuseTagging", () => {
     assert.deepEqual(refuseTagging({ ...ready, version: { problem: "they differ" } }), [
       "they differ",
     ]);
+  });
+});
+
+describe("refuseConfirm", () => {
+  test("answers yes only for the exact tag", () => {
+    assert.equal(refuseConfirm("v0.1.0", "v0.1.0"), undefined);
+    for (const given of ["v0.1.1", "0.1.0", "v0.1.0 ", "V0.1.0", "v0.1"]) {
+      assert.match(refuseConfirm(given, "v0.1.0") ?? "", /does not match v0\.1\.0/, given);
+    }
   });
 });
