@@ -29,6 +29,8 @@ export interface Session {
   readonly stderr: string;
   /** Every choice offered, in order: the question and each option's label (and hint). */
   readonly choices: { message: string; options: string[] }[];
+  /** Every text question, in order, with its placeholder and default. */
+  readonly texts: { message: string; placeholder?: string; default?: string }[];
   /** Every command the fake runner got, in order. */
   readonly events: Events;
   readonly calls: { line: string; options: { cwd?: string; capture?: boolean } }[];
@@ -78,6 +80,7 @@ export async function session(
   const cwd = options.cwd ?? tempDir();
   const tmp = options.tmp ?? tempDir("create-launchway-tmp-");
   const choices: Session["choices"] = [];
+  const texts: Session["texts"] = [];
   const deps: CliDeps = {
     cwd,
     env: { AWS_CONFIG_FILE: AWS_CONFIG, ...options.env },
@@ -86,7 +89,7 @@ export async function session(
     stdout,
     stderr,
     interactive: options.typed !== undefined,
-    ...(options.typed === undefined ? {} : { terminal: scripted(options.typed, choices) }),
+    ...(options.typed === undefined ? {} : { terminal: scripted(options.typed, choices, texts) }),
     runner,
     tmpdir: tmp,
   };
@@ -96,6 +99,7 @@ export async function session(
     stdout: stripVTControlCharacters(stdout.text),
     stderr: stripVTControlCharacters(stderr.text),
     choices,
+    texts,
     events,
     calls: runner.calls,
     cwd,
@@ -123,6 +127,7 @@ export const CTRL_C = "^C";
 export function scripted(
   typed: readonly string[],
   choices: Session["choices"],
+  texts: Session["texts"] = [],
 ): NonNullable<CliDeps["terminal"]> {
   return (out, err, verbose): Terminal => {
     const queue = [...typed];
@@ -136,6 +141,11 @@ export function scripted(
     const problem = (text: string) => out.write(`  ${text}\n`);
     const prompt: Prompt = {
       async text(message, options = {}) {
+        texts.push({
+          message,
+          ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+          ...(options.default === undefined ? {} : { default: options.default }),
+        });
         for (;;) {
           const answer = next(message).trim() || (options.default ?? "");
           const wrong = options.check?.(answer) ?? (answer === "" ? "Type an answer." : undefined);

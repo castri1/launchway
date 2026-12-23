@@ -217,7 +217,7 @@ describe("questions on a terminal", () => {
         "456789012345", // the account of legacy
         "acme",
         "",
-        "", // the suggested platform owner, @acme
+        "@acme", // gh isn't installed: no owner is suggested
         "a@example.net",
         "",
         "",
@@ -250,7 +250,19 @@ describe("questions on a terminal", () => {
     const s = await session(
       ["acme-platform", "--print-answers", "--verbose", "--environments", "prod"],
       {
-        typed: ["acme-devops", "Later", "", "Retry", "acme", "", "", "a@example.net", "", "", ""],
+        typed: [
+          "acme-devops",
+          "Later",
+          "",
+          "Retry",
+          "acme",
+          "",
+          "@acme",
+          "a@example.net",
+          "",
+          "",
+          "",
+        ],
         reply: (line) => {
           if (line.includes("--profile acme-devops")) {
             if (signedIn) return signsInTo("123456789012");
@@ -274,22 +286,69 @@ describe("questions on a terminal", () => {
     expect(printed(s).devops.account).toBe("123456789012");
   });
 
-  it("suggests no single owner for an organization: one of its teams owns the code", async () => {
-    const s = await session(["acme-platform", "--print-answers", ...ALL_FLAGS.slice(1, 7)], {
-      typed: ["", "", "acme", "", "", "@acme/platform", "a@example.net", "", "", ""],
-      reply: (line) =>
-        line === "gh --version"
-          ? { stdout: "gh version 2.80.0" }
-          : line === "gh api repos/acme/acme-platform"
-            ? { status: 1, stderr: "gh: Not Found (HTTP 404)" }
-            : line === "gh api users/acme"
-              ? { stdout: JSON.stringify({ login: "acme", type: "Organization" }) }
-              : aws()(line),
+  describe("the platform owners", () => {
+    const OWNERS = "Platform owners (GitHub users or teams, separated by spaces)";
+    /** gh: acme/acme-platform doesn't exist yet, and acme is a `type` (or gh can't tell). */
+    const owner =
+      (type: "User" | "Organization" | undefined) =>
+      (line: string): Reply => {
+        if (line === "gh --version") return { stdout: "gh version 2.80.0" };
+        if (line === "gh api repos/acme/acme-platform") {
+          return { status: 1, stderr: "gh: Not Found (HTTP 404)" };
+        }
+        if (line === "gh api users/acme") {
+          return type === undefined
+            ? { status: 1, stderr: "error connecting to api.github.com" }
+            : { stdout: JSON.stringify({ login: "acme", type }) };
+        }
+        return aws()(line);
+      };
+    const ask = (type: "User" | "Organization" | undefined, typed: string[]) =>
+      session(["acme-platform", "--print-answers", ...ALL_FLAGS.slice(1, 7)], {
+        // environments, region, GitHub owner and repository, then the owners, then the rest.
+        typed: ["", "", "acme", "", ...typed, "a@example.net", "", "", ""],
+        reply: owner(type),
+      });
+    const asked = (s: Session) => s.texts.find((text) => text.message.startsWith(OWNERS));
+
+    it("suggests @<owner> when gh says the owner is a user", async () => {
+      const s = await ask("User", [""]);
+      expect(asked(s)).toMatchObject({ default: "@acme" });
+      expect(s.code).toBe(0);
+      expect(printed(s).codeowners).toEqual(["@acme"]);
     });
-    expect(s.stderr).toContain("acme/acme-platform doesn't exist on GitHub yet; that's fine");
-    expect(s.stderr).toContain("Give at least one code owner, such as @acme/platform.");
-    expect(s.code).toBe(0);
-    expect(printed(s).codeowners).toEqual(["@acme/platform"]);
+
+    it("suggests nothing for an organization, and refuses the bare organization", async () => {
+      const s = await ask("Organization", ["", "@acme", "@ACME @jane", "@acme/platform"]);
+      expect(asked(s)).toEqual({
+        message: expect.stringContaining(OWNERS),
+        placeholder: "@acme/platform",
+      });
+      expect(s.stderr).toContain("Give at least one code owner, such as @acme/platform.");
+      expect(s.stderr).toContain(
+        "@acme is an organization: CODEOWNERS needs a user or a team, such as @acme/platform. A bare organization owns nothing, so no review would be required.",
+      );
+      expect(s.stderr).toContain("@ACME is an organization");
+      expect(s.code).toBe(0);
+      expect(printed(s).codeowners).toEqual(["@acme/platform"]);
+    });
+
+    it("suggests nothing when gh can't tell what the owner is", async () => {
+      for (const reply of [owner(undefined), aws()]) {
+        const s = await session(["acme-platform", "--print-answers", ...ALL_FLAGS.slice(1, 7)], {
+          typed: ["", "", "acme", "", "", "@acme", "a@example.net", "", "", ""],
+          reply,
+        });
+        expect(asked(s)).toEqual({
+          message: expect.stringContaining(OWNERS),
+          placeholder: "@acme/platform",
+        });
+        expect(s.stderr).toContain("Give at least one code owner, such as @acme/platform.");
+        expect(s.code).toBe(0);
+        // Not known to be an organization: a user handle is taken as typed.
+        expect(printed(s).codeowners).toEqual(["@acme"]);
+      }
+    });
   });
 
   it("stops with exit code 130 on Ctrl+C, and creates nothing", async () => {

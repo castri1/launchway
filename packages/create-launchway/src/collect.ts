@@ -119,6 +119,20 @@ function codeownersProblem(owners: readonly string[]): string | undefined {
   return bad === undefined ? undefined : `"${bad}" is not a GitHub handle: use @user or @org/team.`;
 }
 
+/**
+ * Why a bare `@<org>` can't be a code owner when `org` is an organization: CODEOWNERS needs a
+ * user or a team (`@org/team`); a bare organization owns nothing, so no review would be required.
+ */
+export function bareOrganizationProblem(
+  owners: readonly string[],
+  organization: string,
+): string | undefined {
+  const bare = owners.find((owner) => owner.toLowerCase() === `@${organization.toLowerCase()}`);
+  return bare === undefined
+    ? undefined
+    : `${bare} is an organization: CODEOWNERS needs a user or a team, such as ${bare}/platform. A bare organization owns nothing, so no review would be required.`;
+}
+
 const splitList = (text: string) =>
   text
     .split(/[\s,]+/)
@@ -430,9 +444,14 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   let codeowners = flags.codeowners ?? file.codeowners?.slice();
   if (codeowners === undefined && prompt) {
     const owner = github?.owner;
-    // An organization can't own code itself: one of its teams does.
-    const suggested =
-      owner === undefined ? undefined : ownerType === "Organization" ? undefined : `@${owner}`;
+    // Fail closed: `@<owner>` is suggested only when gh said the owner is a user. An
+    // organization can't own code itself (one of its teams does), and an unknown owner may be
+    // one, so then nothing is suggested and the answer must be typed.
+    const suggested = owner !== undefined && ownerType === "User" ? `@${owner}` : undefined;
+    const orgProblem = (owners: readonly string[]) =>
+      owner !== undefined && ownerType === "Organization"
+        ? bareOrganizationProblem(owners, owner)
+        : undefined;
     codeowners = splitList(
       await prompt.text(
         [
@@ -444,7 +463,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
           ...(suggested === undefined
             ? { placeholder: owner === undefined ? "@acme/platform" : `@${owner}/platform` }
             : { default: suggested }),
-          check: (answer) => codeownersProblem(splitList(answer)),
+          check: (answer) => codeownersProblem(splitList(answer)) ?? orgProblem(splitList(answer)),
         },
       ),
     );
