@@ -1,6 +1,6 @@
 {
   "name": "@launchway/accounts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Account setup (CDK): security baseline, budget, network, event bus, alerts, API domain, frontend bucket, optional security modules and the devops account, and the `account:bootstrap` and `account:deploy` commands. A repository passes its config to accountsApp().",
   "license": "MIT",
   "repository": {
