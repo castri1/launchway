@@ -27,7 +27,7 @@ domains/<domain>/
     app/                  TypeScript or Python
     infra/                CDK (TypeScript)
     migrations/           only if the project owns an SQL schema
-libs/ts/, libs/py/        code shared by every domain
+libs/ts/, libs/py/        code shared by every domain (libs/py: launchway-common, launchway-flags)
 sites/<site>/             one folder per site: address, login, menu, frontends
 platform/
   config/environments.ts  the only list of accounts and stages (index.ts: `config`, checked)

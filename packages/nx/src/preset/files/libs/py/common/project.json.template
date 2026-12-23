@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "launchway-common",
+  "projectType": "library",
+  "sourceRoot": "libs/py/common/src/launchway_common",
+  "tags": ["scope:global", "type:lib"],
+  "targets": {
+    "lint": {
+      "command": "uv run --frozen ruff check {projectRoot}",
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/pyproject.toml", "{workspaceRoot}/uv.lock"]
+    },
+    "typecheck": {
+      "command": "pyright {projectRoot}",
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/pyproject.toml",
+        "{workspaceRoot}/uv.lock",
+        {
+          "externalDependencies": ["pyright"]
+        }
+      ]
+    },
+    "test": {
+      "command": "uv run --frozen pytest {projectRoot}",
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/pyproject.toml", "{workspaceRoot}/uv.lock"]
+    }
+  }
+}

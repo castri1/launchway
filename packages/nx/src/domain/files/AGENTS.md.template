@@ -47,7 +47,8 @@ A producer never knows its consumers, so check this before changing an event.
   whose changes the next deployment replaces. See [`infra/README.md`](infra/README.md).
 - A function reads them with `DomainFlags.fromDomain(stack, "<%= domain %>").grantRead(fn)` in its
   infra and `isEnabled("<flag>")` (`@launchway/flags`) or `is_enabled("<flag>")`
-  (`launchway_flags`) in its code. A new flag starts off everywhere; code must work with it off,
+  (`launchway_flags`, from `libs/py/flags`: add it to the app's `pyproject.toml` as its README
+  says) in its code. A new flag starts off everywhere; code must work with it off,
   and with AppConfig unreachable (the reader then answers false or the last known value).
 
 ## Rules for this domain

@@ -25,7 +25,8 @@ packages/                 the twelve npm packages, published in lockstep at one 
     fixtures/preset-output.txt   the preset's whole output for fixed answers (a snapshot)
   knowledge/ repo-checks/ release/   knowledge model, repository checks, release commands
   create-launchway/       `npx create-launchway`
-libs/py/                  Launchway's Python libraries (launchway-common, launchway-flags)
+libs/py/                  Launchway's Python libraries (launchway-common, launchway-flags),
+                          which the preset copies into every new repository
 dev/                      tooling for developing Launchway: package checks, e2e, release; never published
 docs/design.md            the design of a Launchway repository (copied into new repositories)
 docs/decisions/           decision records (copied into new repositories)
@@ -103,7 +104,8 @@ own rules, from `packages/nx/src/preset/files/` (their `AGENTS.md`), which are a
 - **Shared tooling stays equal.** `.editorconfig`, `.gitleaks.toml`, `.node-version`,
   `.python-version`, `biome.json`, `tsconfig.base.json`, `lefthook.yml` and `CLAUDE.md` are
   byte for byte the templates' copies, and the catalog's third-party versions are the template's
-  (`packages/nx/src/preset/templates.test.ts`): change both together.
+  (`packages/nx/src/preset/templates.test.ts`): change both together. So are the Python
+  libraries in `libs/py/` and their templates (`packages/nx/src/preset/files/libs/py/`).
 - **A change to a repository's own files needs a migration.** Repositories created by an older
   version get it through `pnpm launchway update` (`packages/nx/MIGRATIONS.md`).
 - **Keep the patterns' secure defaults** (design.md section 7): authentication unless marked

@@ -11,6 +11,23 @@ if is_enabled("order-item-count"):
     ...
 ```
 
+A Python project uses it as a library of the uv workspace: add it to the project's
+`app/pyproject.toml`, then run `uv lock`. `pythonCode()` bundles it into the function with the
+project's code.
+
+```toml
+[project]
+dependencies = [
+  "launchway-flags",
+]
+
+[tool.uv.sources]
+launchway-flags = { workspace = true }
+```
+
+The function's infrastructure grants it the flags of its domain with
+`DomainFlags.fromDomain(stack, "<domain>").grantRead(fn)` (`@launchway/cdk-patterns`).
+
 The CDK pattern sets three environment variables on the function, which this library reads:
 `LAUNCHWAY_FLAGS_APPLICATION`, `LAUNCHWAY_FLAGS_ENVIRONMENT` and `LAUNCHWAY_FLAGS_PROFILE`
 (the AppConfig application, environment and configuration profile IDs).
