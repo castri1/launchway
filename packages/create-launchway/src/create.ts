@@ -1,12 +1,17 @@
 /**
  * Creates the repository: a few root files, Nx and @launchway/nx, then the `@launchway/nx:preset`
  * generator, which writes the whole repository (replacing those root files), installs, locks and
- * formats. The plan is data, so the dry run prints exactly what the real run does.
+ * formats. The plan is data, so the dry run prints exactly what the real run does. On a terminal
+ * each step shows as a spinner and the programs' output goes to a log file; without one it goes
+ * straight to the output, as in CI logs.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type LaunchwayAnswers, MAIN_RULESET_WHY, mainRulesetCommand } from "@launchway/config";
 import type { CommandRunner } from "@launchway/platform-shared";
+import { CONFIG_FILE, shownPath } from "./summary.ts";
+import type { Ui } from "./ui.ts";
+import { duration } from "./ui.ts";
 import { NX_VERSION, PNPM_VERSION } from "./versions.ts";
 
 /** Stands for the temporary answers file in the planned commands; replaced when they run. */
@@ -137,37 +142,45 @@ const quote = (arg: string) => (/^[\w@%+=:,./<>-]+$/.test(arg) ? arg : JSON.stri
 export const commandLine = (command: PlannedCommand) =>
   [command.command, ...command.args].map(quote).join(" ");
 
-/** The dry run: the commands in order and the files written outside the preset. */
-export function describePlan(plan: Plan, env: NodeJS.ProcessEnv): string[] {
+/** The dry run: what would be created, and the commands that would run, in order. */
+export function dryRunLines(plan: Plan, env: NodeJS.ProcessEnv, cwd: string): string[] {
   const registry = env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY;
+  return [
+    "Dry run: nothing was written.",
+    `In ${shownPath(plan.target, cwd)}, create-launchway would:`,
+    "  1. create the folder and its git repository:",
+    `       ${commandLine(plan.init)}`,
+    "  2. write package.json and pnpm-workspace.yaml",
+    `  3. install Nx and @launchway/nx${registry ? ` (from ${registry})` : ""}:`,
+    `       ${commandLine(plan.install)}`,
+    "  4. run the @launchway/nx preset, which writes the whole repository, installs, locks",
+    "     and formats (the answers go to a temporary file, deleted afterwards):",
+    `       ${commandLine(plan.preset)}`,
+    plan.profilesFile === undefined
+      ? "  5. save no AWS profiles (none was chosen for an account with an ID)"
+      : `  5. save the chosen AWS profiles in ${plan.profilesFile.path} (git ignores it)`,
+    "  6. make the first commit on main, if git knows who you are:",
+    `       ${plan.commit.map(commandLine).join(" && ")}`,
+  ];
+}
+
+/** The files written outside the preset and the preset's answers: the dry run with --verbose. */
+export function dryRunFiles(plan: Plan): string[] {
   const file = (planned: PlannedFile) => [
-    `  ${path.join(plan.target, planned.path)}:`,
+    `${path.join(plan.target, planned.path)}:`,
     ...planned.content
       .trimEnd()
       .split("\n")
-      .map((line) => `      ${line}`),
+      .map((line) => `    ${line}`),
   ];
   return [
-    `Dry run: nothing was written. In ${plan.target}, create-launchway would:`,
-    `  1. create the folder and run: ${commandLine(plan.init)}`,
-    "  2. write package.json and pnpm-workspace.yaml (below)",
-    `  3. run: ${commandLine(plan.install)}${registry ? `   (registry: ${registry})` : ""}`,
-    `  4. write the answers to a temporary file and run: ${commandLine(plan.preset)}`,
-    "     The preset writes the whole repository, installs, locks and formats. The temporary file is then deleted.",
-    plan.profilesFile === undefined
-      ? "  5. write no .launchway/profiles.local.json (no profile chosen for an account with an ID)"
-      : "  5. write .launchway/profiles.local.json (below; git ignores it)",
-    `  6. if git knows who you are (user.name and user.email): ${plan.commit.map(commandLine).join(" && ")}`,
-    "",
-    "Files written outside the preset:",
     ...plan.rootFiles.flatMap(file),
     ...(plan.profilesFile === undefined ? [] : file(plan.profilesFile)),
-    "",
     "The answers the preset gets:",
     ...plan.answersJson
       .trimEnd()
       .split("\n")
-      .map((line) => `      ${line}`),
+      .map((line) => `    ${line}`),
   ];
 }
 
@@ -175,67 +188,139 @@ export class CreateFailed extends Error {}
 
 export interface CreateDeps {
   readonly runner: CommandRunner;
-  /** The folder for the temporary answers file (the OS temp folder). */
+  /** The folder for the temporary answers file and the log (the OS temp folder). */
   readonly tmpdir: string;
-  readonly log: (line: string) => void;
+  readonly ui: Ui;
+  /** The folder create-launchway runs in, to show paths from. */
+  readonly cwd: string;
 }
 
 export interface CreateResult {
   /** Whether the first commit was made; false when git has no identity. */
   readonly committed: boolean;
+  /** How to make the first commit, when it wasn't made. */
+  readonly commitHelp: readonly string[];
 }
 
-async function mustRun(deps: CreateDeps, plan: Plan, command: PlannedCommand, fix: string) {
-  deps.log(`$ ${commandLine(command)}`);
-  const result = await deps.runner.run(command.command, command.args, { cwd: plan.target });
-  if (result.status !== 0) {
-    throw new CreateFailed(
-      `\`${commandLine(command)}\` failed in ${plan.target} (exit code ${result.status}).${
-        result.stderr.trim() === "" ? "" : `\n${result.stderr.trim()}`
-      }\nFix: ${fix}`,
-    );
+/** The last lines of a program's output, for a failure. */
+const tail = (text: string, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
+
+/**
+ * Runs the plan's commands. On a terminal (`ui.terminal`) their output goes to a log file, kept
+ * when a command fails; without one it goes straight to the output.
+ */
+function commands(plan: Plan, deps: CreateDeps) {
+  const capture = deps.ui.terminal;
+  let log: string | undefined;
+  const logFile = () => {
+    log ??= path.join(mkdtempSync(path.join(deps.tmpdir, "create-launchway-log-")), "create.log");
+    return log;
+  };
+  return {
+    async run(command: PlannedCommand, fix: string): Promise<void> {
+      const line = commandLine(command);
+      if (capture) deps.ui.detail(`$ ${line}`);
+      else deps.ui.step(`$ ${line}`);
+      const result = await deps.runner.run(command.command, command.args, {
+        cwd: plan.target,
+        ...(capture ? { capture: true } : {}),
+      });
+      const output = `${result.stdout}${result.stderr}`;
+      if (capture)
+        appendFileSync(logFile(), `$ ${line}\n${output}${output.endsWith("\n") ? "" : "\n"}`);
+      if (result.status !== 0) {
+        const shown = capture ? tail(output) : result.stderr.trim();
+        throw new CreateFailed(
+          [
+            `\`${line}\` failed in ${shownPath(plan.target, deps.cwd)} (exit code ${result.status}).`,
+            ...(shown === "" ? [] : [shown]),
+            ...(capture ? [`Full log: ${logFile()}`] : []),
+            `Fix: ${fix}`,
+          ].join("\n"),
+        );
+      }
+    },
+    /** Removes the log after a success. */
+    clean() {
+      if (log !== undefined) rmSync(path.dirname(log), { recursive: true, force: true });
+    },
+  };
+}
+
+/** Runs one step under a spinner (or with a line before and after it, without a terminal). */
+async function step<T>(
+  ui: Ui,
+  running: string,
+  done: string,
+  work: () => Promise<T>,
+  options: { timer?: boolean } = {},
+): Promise<T> {
+  const progress = ui.progress(running, options);
+  const started = performance.now();
+  try {
+    const result = await work();
+    progress.done(ui.terminal ? done : `${done} (${duration(performance.now() - started)})`);
+    return result;
+  } catch (error) {
+    progress.fail(`${running} failed`);
+    throw error;
   }
 }
 
 /** Creates the repository. Stops at the first failing command, with what to do next. */
 export async function executePlan(plan: Plan, deps: CreateDeps): Promise<CreateResult> {
-  mkdirSync(plan.target, { recursive: true });
-  // git first: the preset's install runs the repository's `prepare` script, which installs the
-  // git hooks and needs a git repository.
-  await mustRun(deps, plan, plan.init, "check that git is installed (git --version).");
-  for (const file of plan.rootFiles) {
-    writeFileSync(path.join(plan.target, file.path), file.content);
-  }
-  await mustRun(
-    deps,
-    plan,
-    plan.install,
-    `check the network and the registry (npm_config_registry), then run it again in ${plan.target}, followed by the preset command below. Or delete the folder and run create-launchway again.`,
+  const { ui } = deps;
+  const run = commands(plan, deps);
+  const where = shownPath(plan.target, deps.cwd);
+  await step(ui, `Creating ${where} and its git repository`, `Created ${where}`, async () => {
+    mkdirSync(plan.target, { recursive: true });
+    // git first: the preset's install runs the repository's `prepare` script, which installs the
+    // git hooks and needs a git repository.
+    await run.run(plan.init, "check that git is installed (git --version).");
+    for (const file of plan.rootFiles) {
+      writeFileSync(path.join(plan.target, file.path), file.content);
+    }
+  });
+  await step(
+    ui,
+    "Installing Nx and @launchway/nx",
+    "Installed Nx and @launchway/nx",
+    () =>
+      run.run(
+        plan.install,
+        `check the network and the registry (npm_config_registry), then run it again in ${plan.target}, followed by the preset command below. Or delete the folder and run create-launchway again.`,
+      ),
+    { timer: true },
   );
 
-  const folder = mkdtempSync(path.join(deps.tmpdir, "create-launchway-"));
-  const answersFile = path.join(folder, "answers.json");
-  try {
-    writeFileSync(answersFile, plan.answersJson);
-    const preset = {
-      ...plan.preset,
-      args: plan.preset.args.map((arg) => arg.replace(ANSWERS_FILE, answersFile)),
-    };
-    await mustRun(
-      deps,
-      plan,
-      preset,
-      `fix what the preset reports, then delete ${plan.target} and run create-launchway again (create-launchway --print-answers saves the answers to replay with --answers).`,
-    );
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
-
-  if (plan.profilesFile !== undefined) {
-    const file = path.join(plan.target, plan.profilesFile.path);
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, plan.profilesFile.content);
-  }
+  await step(
+    ui,
+    "Writing the repository (the @launchway/nx preset: files, install, lockfile, formatting)",
+    "Wrote the repository",
+    async () => {
+      const folder = mkdtempSync(path.join(deps.tmpdir, "create-launchway-"));
+      const answersFile = path.join(folder, "answers.json");
+      try {
+        writeFileSync(answersFile, plan.answersJson);
+        const preset = {
+          ...plan.preset,
+          args: plan.preset.args.map((arg) => arg.replace(ANSWERS_FILE, answersFile)),
+        };
+        await run.run(
+          preset,
+          `fix what the preset reports, then delete ${plan.target} and run create-launchway again (create-launchway --print-answers saves the answers to replay with --answers).`,
+        );
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+      if (plan.profilesFile !== undefined) {
+        const file = path.join(plan.target, plan.profilesFile.path);
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, plan.profilesFile.content);
+      }
+    },
+    { timer: true },
+  );
 
   const name = await deps.runner.run("git", ["config", "user.name"], {
     cwd: plan.target,
@@ -251,28 +336,35 @@ export async function executePlan(plan: Plan, deps: CreateDeps): Promise<CreateR
     email.status !== 0 ||
     email.stdout.trim() === ""
   ) {
-    deps.log(
-      [
-        "No first commit: git doesn't know who you are. Set your name and email, then commit:",
+    ui.warn("No first commit: git doesn't know who you are (user.name and user.email).");
+    run.clean();
+    return {
+      committed: false,
+      commitHelp: [
+        "Set your name and email, then make the first commit:",
         `  git config --global user.name "Your Name"`,
         `  git config --global user.email "you@example.com"`,
-        `  cd ${plan.target} && ${plan.commit.map(commandLine).join(" && ")}`,
-      ].join("\n"),
-    );
-    return { committed: false };
+        `  cd ${where} && ${plan.commit.map(commandLine).join(" && ")}`,
+      ],
+    };
   }
-  for (const command of plan.commit) {
-    await mustRun(
-      deps,
-      plan,
-      command,
-      `the repository is created; fix what the git hook reports (for example install gitleaks), then run in ${plan.target}: ${plan.commit.map(commandLine).join(" && ")}`,
-    );
-  }
-  return { committed: true };
+  await step(ui, "Making the first commit", "Made the first commit on main", async () => {
+    for (const command of plan.commit) {
+      await run.run(
+        command,
+        `the repository is created; fix what the git hook reports (for example install gitleaks), then run in ${plan.target}: ${plan.commit.map(commandLine).join(" && ")}`,
+      );
+    }
+  });
+  run.clean();
+  return { committed: true, commitHelp: [] };
 }
 
-/** What to do after the repository exists: GitHub, then the accounts in order. */
+/**
+ * What to do after the repository exists: check it, put it on GitHub, fill in what was left for
+ * later, set up the accounts, add a project. Plain lines, printed after the frame so the commands
+ * copy cleanly.
+ */
 export function nextSteps(answers: LaunchwayAnswers, target: string, cwd: string): string[] {
   const relative = path.relative(cwd, target) || ".";
   const later = [
@@ -283,40 +375,43 @@ export function nextSteps(answers: LaunchwayAnswers, target: string, cwd: string
   const { owner, repo } = answers.github;
   return [
     "Next steps:",
-    `  cd ${relative}`,
-    "  1. Create the GitHub repository and push:",
+    "",
+    "  Go to the repository and run its checks (they pass on a new repository):",
+    `       cd ${relative}`,
+    "       pnpm check",
+    "",
+    "  1. Put the code on GitHub:",
     `       gh repo create ${owner}/${repo} --private --source . --push`,
     ...(answers.github.ids === undefined
       ? [
-          "     If its OIDC tokens turn out to use GitHub's immutable subject (use_immutable_subject: true in",
-          `     gh api repos/${owner}/${repo}/actions/oidc/customization/sub), the pipelines' role must trust it by`,
+          "     Only if its OIDC tokens use GitHub's immutable subject (use_immutable_subject: true in",
+          `     gh api repos/${owner}/${repo}/actions/oidc/customization/sub), the pipelines' role must trust`,
           "     its numeric IDs: add them as devops.github.ids in platform/config/environments.ts, then commit",
           "     and push, before protecting main. The IDs:",
           `       gh api repos/${owner}/${repo} --jq '{owner: .owner.id, repo: .id}'`,
           "     Otherwise nothing is needed: the role trusts the repository by name.",
         ]
       : []),
-    "     Protect main: changes only through pull requests approved by a code owner, no force push, no",
-    `     deletion. ${MAIN_RULESET_WHY}`,
+    "     Then protect main: changes only through pull requests a code owner approves, no force push,",
+    `     no deletion. ${MAIN_RULESET_WHY}`,
     // The closing EOF must start its line.
     ...mainRulesetCommand(owner, repo).map((line) => (line === "EOF" ? line : `       ${line}`)),
     ...(later.length > 0
       ? [
-          `  2. Fill in the account IDs left for later (${later.join(", ")}) in platform/config/environments.ts,`,
+          `  2. Fill in the account IDs left for later (${later.join(", ")}) in ${CONFIG_FILE},`,
           "     in a pull request. Pipelines and the account setup refuse placeholder IDs.",
         ]
-      : ["  2. Check the accounts and emails in platform/config/environments.ts."]),
-    "  3. Set up the accounts, devops first. A person runs these from a laptop (platform/accounts/README.md):",
-    ...accounts.flatMap((account) => [
-      `       pnpm account:bootstrap ${account}`,
-      `       pnpm account:deploy ${account}${
-        account === "devops"
-          ? "   (then approve the GitHub connection in the console before confirming the pipelines deploy)"
-          : ""
-      }`,
-    ]),
-    "     Confirm the alerts email AWS sends for each account. After an environment's first deploy, set its",
-    "     accountSetupVersion to 1 in platform/config/environments.ts, in a pull request.",
-    "  4. Add a domain and a project: pnpm new domain <domain>, then pnpm new project <domain> <name> --kind api --lang ts",
+      : [`  2. Check the accounts and emails in ${CONFIG_FILE}.`]),
+    "  3. Set up the AWS accounts, devops first. A person does this once, from a laptop signed in",
+    "     to AWS (see platform/accounts/README.md):",
+    ...accounts.map(
+      (account) => `       pnpm account:bootstrap ${account} && pnpm account:deploy ${account}`,
+    ),
+    "     When devops deploys, approve its GitHub connection in the AWS console before confirming the",
+    "     pipelines. AWS emails each alerts address once: confirm it. After an environment's first",
+    `     deploy, set its accountSetupVersion to 1 in ${CONFIG_FILE}, in a pull request.`,
+    "  4. Add a domain and a project:",
+    "       pnpm new domain <domain>",
+    "       pnpm new project <domain> <name> --kind api --lang ts",
   ];
 }

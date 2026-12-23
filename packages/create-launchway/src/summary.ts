@@ -1,4 +1,5 @@
-/** What create-launchway prints before it creates anything: the costs and the answers. */
+/** What create-launchway shows before it creates anything: the answers and the costs. */
+import path from "node:path";
 import {
   accountCosts,
   COST_SWITCHES_FILE,
@@ -9,55 +10,121 @@ import {
   type LaunchwayAnswers,
   USAGE_COSTS,
 } from "@launchway/config";
+import { ARROW, wrapWords } from "./ui.ts";
 
 const usd = (amount: number) => `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
 
-/** The per-account cost summary: fixed (everything paid is off: $0) and what is billed by use. */
-export function costLines(answers: LaunchwayAnswers): string[] {
-  const costs = accountCosts(configFromAnswers(answers));
-  const width = Math.max(...costs.map((c) => c.name.length));
-  const lines = [
-    `What it costs (estimates for ${COSTS_REGION}, checked ${COSTS_AS_OF}; they change):`,
-    ...(answers.region === COSTS_REGION
-      ? []
-      : [
-          `  The prices are ${COSTS_REGION}'s: in ${answers.region}, the region you chose, they differ.`,
-        ]),
-    "",
-    `  ${"Account".padEnd(width)}  Fixed a month  Billed only by use`,
-  ];
-  for (const account of costs) {
-    const fixed = `${usd(account.fixedMonthlyUsd)}${account.fixedHasUnknown ? " + usage" : ""}`;
-    lines.push(
-      `  ${account.name.padEnd(width)}  ${fixed.padEnd(13)}  ${account.usage.map((item) => item.label).join(", ")}`,
-    );
-  }
-  const total = costs.reduce((sum, account) => sum + account.fixedMonthlyUsd, 0);
-  lines.push(
-    "",
-    total === 0
-      ? "  Fixed: $0 a month in every account. Nothing with a fixed monthly cost is turned on."
-      : `  Fixed: about ${usd(total)} a month in all.`,
-    "  Billed by use (nothing while nothing runs):",
-    ...USAGE_COSTS.map((item) => `    - ${item.label}: ${item.estimate}. ${item.source}`),
-    `  Free and always on: ${FREE_ITEMS.join("; ")}.`,
-    "",
-    `  Paid features (NAT, WAF, CloudTrail, GuardDuty, Security Hub, Inspector, DNS hosted zones,`,
-    `  customer-managed KMS keys, event retention past 1 day) are switches in ${COST_SWITCHES_FILE}.`,
-    "  Turning one on is a pull request that the platform owners must approve (CODEOWNERS).",
+/** Rows of cells as lines, each column padded to its widest cell. */
+export function table(rows: readonly (readonly string[])[]): string[] {
+  const widths = (rows[0] ?? []).map((_, column) =>
+    Math.max(...rows.map((cells) => (cells[column] ?? "").length)),
   );
-  return lines;
+  return rows.map((cells) =>
+    cells
+      .map((cell, column) => cell.padEnd(widths[column] as number))
+      .join("  ")
+      .trimEnd(),
+  );
 }
 
-/** Every answer, as a table to confirm. */
+/** The title of the costs box. */
+export const COSTS_TITLE = "What it costs";
+
+/** The width the boxes' lines are wrapped to, so they fit a terminal of 80 columns. */
+const WIDTH = 72;
+
+/** `label` and the words of `text` wrapped beside it: `label  text…` / `       …text`. */
+function labelled(label: string, text: string, labelWidth: number): string[] {
+  return wrapWords(text, WIDTH - labelWidth - 2).map(
+    (line, i) => `${(i === 0 ? label : "").padEnd(labelWidth)}  ${line}`,
+  );
+}
+
+/**
+ * The per-account costs: fixed (everything paid is off: $0) and what is billed by use. The
+ * estimate and pricing page of each item only with `verbose`.
+ */
+export function costLines(answers: LaunchwayAnswers, verbose = false): string[] {
+  const costs = accountCosts(configFromAnswers(answers));
+  const total = costs.reduce((sum, account) => sum + account.fixedMonthlyUsd, 0);
+  // Accounts billed for the same things share a line (the environments, usually).
+  const usage = new Map<string, string[]>();
+  for (const account of costs) {
+    const items = account.usage.map((item) => item.label).join(", ");
+    usage.set(items, [...(usage.get(items) ?? []), account.name]);
+  }
+  const width = Math.max(...[...usage.values()].map((names) => names.join(", ").length));
+  return [
+    ...(total === 0
+      ? ["Fixed: $0 a month in every account. Nothing with a fixed monthly cost is turned on."]
+      : [
+          `Fixed: about ${usd(total)} a month in all.`,
+          ...table([
+            ["Account", "Fixed a month"],
+            ...costs.map((account) => [
+              account.name,
+              `${usd(account.fixedMonthlyUsd)}${account.fixedHasUnknown ? " + usage" : ""}`,
+            ]),
+          ]).map((line) => `  ${line}`),
+        ]),
+    "",
+    "Billed only by use (nothing while nothing runs):",
+    ...[...usage].flatMap(([items, names]) =>
+      labelled(names.join(", "), items, width).map((line) => `  ${line}`),
+    ),
+    ...(verbose
+      ? USAGE_COSTS.flatMap((item) =>
+          wrapWords(`- ${item.label}: ${item.estimate}. ${item.source}`, WIDTH - 4).map(
+            (line, i) => `${i === 0 ? "  " : "    "}${line}`,
+          ),
+        )
+      : []),
+    "",
+    ...wrapWords(`Free and always on: ${FREE_ITEMS.join("; ")}.`, WIDTH),
+    "",
+    ...wrapWords(
+      `Paid features (NAT, WAF, CloudTrail, GuardDuty, Security Hub, Inspector, DNS hosted zones, customer-managed KMS keys, event retention past 1 day) are switches in ${COST_SWITCHES_FILE}. Turning one on is a pull request that the platform owners must approve (CODEOWNERS).`,
+      WIDTH,
+    ),
+    "",
+    ...wrapWords(
+      `Estimates for ${COSTS_REGION}, checked ${COSTS_AS_OF}; they change.${
+        answers.region === COSTS_REGION
+          ? ""
+          : ` The prices are ${COSTS_REGION}'s: in ${answers.region}, the region you chose, they differ.`
+      }${verbose ? "" : " --verbose shows the estimate of each item."}`,
+      WIDTH,
+    ),
+  ];
+}
+
+/** The config file of a new repository: accounts, emails, budgets and the cost switches. */
+export const CONFIG_FILE = "platform/config/environments.ts";
+
+/** `target` as the person would type it from `cwd`: `./acme-platform`, or the full path. */
+export function shownPath(target: string, cwd: string): string {
+  const relative = path.relative(cwd, target);
+  return relative === "" || relative.startsWith("..") || path.isAbsolute(relative)
+    ? target
+    : `.${path.sep}${relative}`;
+}
+
+/** The title of the summary box. */
+export const SUMMARY_TITLE = "Summary";
+
+/**
+ * Every answer, to read before confirming: the repository, then each account in deployment order
+ * with its profile, ID, budget and (when they differ) where its alerts go.
+ */
 export function summaryLines(
   answers: LaunchwayAnswers,
   profiles: Readonly<Record<string, string>>,
   target: string,
+  cwd: string,
 ): string[] {
   const config = configFromAnswers(answers);
   const ids = answers.github.ids;
-  const rows = [
+  const accounts = [
     { name: "devops", given: answers.devops.account, config: config.devops, approval: false },
     ...answers.environments.map((env, i) => ({
       name: env.name,
@@ -66,34 +133,47 @@ export function summaryLines(
       approval: config.environments[i]?.approvalBefore === true,
     })),
   ];
-  const table = [
-    ["Account", "ID", "Profile", "Alerts to", "Budget", ""],
-    ...rows.map((row) => [
-      row.name,
-      row.given === undefined ? `later (${row.config.account} until then)` : row.config.account,
-      profiles[row.name] ?? "-",
-      row.config.alertEmail,
-      `${usd(row.config.budget.monthlyUsd)}/month`,
-      row.approval ? "approval before it" : "",
-    ]),
-  ];
-  const widths = (table[0] as string[]).map((_, column) =>
-    Math.max(...table.map((cells) => (cells[column] as string).length)),
-  );
+  const emails = [...new Set(accounts.map((account) => account.config.alertEmail))];
+  const oneEmail = emails.length === 1;
+  const later = accounts.filter((account) => account.given === undefined);
   return [
-    "Summary:",
-    `  Repository   ${answers.name}, in ${target}`,
-    `  Region       ${answers.region}`,
-    `  GitHub       ${answers.github.owner}/${answers.github.repo}${
-      ids === undefined
-        ? " (numeric IDs not known)"
-        : ` (owner ID ${ids.owner}, repository ID ${ids.repo})`
-    }`,
-    `  Code owners  ${answers.codeowners.join(" ")}`,
-    `  Example      ${answers.example === true ? "yes, the orders domain" : "no"}`,
-    "  Accounts, in deployment order:",
-    ...table.map((cells) =>
-      `    ${cells.map((cell, column) => cell.padEnd(widths[column] as number)).join("  ")}`.trimEnd(),
-    ),
+    ...table([
+      ["Repository", `${answers.name}, in ${shownPath(target, cwd)}`],
+      ["Environments", answers.environments.map((env) => env.name).join(` ${ARROW} `)],
+      ["Region", answers.region],
+      [
+        "GitHub",
+        `${answers.github.owner}/${answers.github.repo}${
+          ids === undefined ? "" : ` (owner ID ${ids.owner}, repository ID ${ids.repo})`
+        }`,
+      ],
+      ["Platform owners", answers.codeowners.join(" ")],
+      ["Alerts to", oneEmail ? (emails[0] as string) : "a different address per account (below)"],
+      ["Example", answers.example === true ? "yes, the orders domain" : "no"],
+    ]),
+    "",
+    "Accounts, in deployment order:",
+    ...table([
+      ["Account", "Profile", "Account ID", "Budget", ...(oneEmail ? [] : ["Alerts to"]), ""],
+      ...accounts.map((account) => [
+        account.name,
+        profiles[account.name] ?? "-",
+        account.given === undefined ? "later" : account.config.account,
+        `${usd(account.config.budget.monthlyUsd)}/month`,
+        ...(oneEmail ? [] : [account.config.alertEmail]),
+        account.approval ? "needs approval to deploy" : "",
+      ]),
+    ]).map((line) => `  ${line}`),
+    ...(later.length === 0
+      ? []
+      : [
+          "",
+          ...wrapWords(
+            `later: a placeholder ID stands in (${later
+              .map((account) => `${account.name} ${account.config.account}`)
+              .join(", ")}) until you fill in the real one in ${CONFIG_FILE}.`,
+            WIDTH,
+          ),
+        ]),
   ];
 }

@@ -3,9 +3,12 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
+import { stripVTControlCharacters } from "node:util";
 import { type Events, fakeRunner, type Reply } from "@launchway/platform-shared/testing";
 import { afterAll } from "vitest";
-import { type CliDeps, run } from "./cli.ts";
+import { type CliDeps, run, type Terminal } from "./cli.ts";
+import { Cancelled, type Option, type Prompt } from "./prompt.ts";
+import { clackUi } from "./ui.ts";
 
 export const FIXTURES = path.join(import.meta.dirname, "..", "fixtures");
 export const AWS_CONFIG = path.join(FIXTURES, "aws.config");
@@ -21,8 +24,11 @@ class Capture extends Writable {
 
 export interface Session {
   readonly code: number;
+  /** What was written, without colors. */
   readonly stdout: string;
   readonly stderr: string;
+  /** Every choice offered, in order: the question and each option's label (and hint). */
+  readonly choices: { message: string; options: string[] }[];
   /** Every command the fake runner got, in order. */
   readonly events: Events;
   readonly calls: { line: string; options: { cwd?: string; capture?: boolean } }[];
@@ -31,7 +37,10 @@ export interface Session {
 }
 
 export interface SessionOptions {
-  /** Lines typed on the fake terminal; when given, the session is interactive. */
+  /**
+   * The answers typed on the fake terminal, one per question; when given, the session is
+   * interactive. See `scripted`.
+   */
   readonly typed?: readonly string[];
   readonly reply?: (line: string) => Reply;
   readonly env?: NodeJS.ProcessEnv;
@@ -68,21 +77,101 @@ export async function session(
   const stderr = new Capture();
   const cwd = options.cwd ?? tempDir();
   const tmp = options.tmp ?? tempDir("create-launchway-tmp-");
+  const choices: Session["choices"] = [];
   const deps: CliDeps = {
     cwd,
     env: { AWS_CONFIG_FILE: AWS_CONFIG, ...options.env },
     home: "/nonexistent-home",
-    stdin: Readable.from(
-      options.typed === undefined ? [] : options.typed.map((line) => `${line}\n`),
-    ),
+    stdin: Readable.from([]),
     stdout,
     stderr,
     interactive: options.typed !== undefined,
+    ...(options.typed === undefined ? {} : { terminal: scripted(options.typed, choices) }),
     runner,
     tmpdir: tmp,
   };
   const code = await run(argv, deps);
-  return { code, stdout: stdout.text, stderr: stderr.text, events, calls: runner.calls, cwd, tmp };
+  return {
+    code,
+    stdout: stripVTControlCharacters(stdout.text),
+    stderr: stripVTControlCharacters(stderr.text),
+    choices,
+    events,
+    calls: runner.calls,
+    cwd,
+    tmp,
+  };
+}
+
+/** The script ran out of answers: a test's mistake, not create-launchway's. */
+export class ScriptEnded extends Error {}
+
+/** Typed for Ctrl+C in a script. */
+export const CTRL_C = "^C";
+
+/**
+ * A terminal that answers from `typed`, one entry per question, with clack's real output (the
+ * frame, messages, boxes) around it. Each question and its answer are written as
+ * `<question> > <answer>`, so the output reads like the session; a problem with an answer is
+ * written below it and the next entry answers again.
+ * - text: what is typed; "" takes the default.
+ * - confirm: "y", "n", or "" for the default.
+ * - select: the start of one option's label (`acme-devops`, `Later`, `Enter`); "" takes the
+ *   highlighted one. The options offered are recorded in `choices`.
+ * - `CTRL_C` stops, as Ctrl+C does.
+ */
+export function scripted(
+  typed: readonly string[],
+  choices: Session["choices"],
+): NonNullable<CliDeps["terminal"]> {
+  return (out, err, verbose): Terminal => {
+    const queue = [...typed];
+    const next = (message: string): string => {
+      const answer = queue.shift();
+      if (answer === undefined) throw new ScriptEnded(`no answer left for: ${message}`);
+      if (answer === CTRL_C) throw new Cancelled();
+      out.write(`${message} > ${answer}\n`);
+      return answer;
+    };
+    const problem = (text: string) => out.write(`  ${text}\n`);
+    const prompt: Prompt = {
+      async text(message, options = {}) {
+        for (;;) {
+          const answer = next(message).trim() || (options.default ?? "");
+          const wrong = options.check?.(answer) ?? (answer === "" ? "Type an answer." : undefined);
+          if (wrong === undefined) return answer;
+          problem(wrong);
+        }
+      },
+      async confirm(message, defaultYes) {
+        for (;;) {
+          const answer = next(message).toLowerCase();
+          if (answer === "") return defaultYes;
+          if (answer === "y" || answer === "yes") return true;
+          if (answer === "n" || answer === "no") return false;
+          problem("Type y or n.");
+        }
+      },
+      async select<T>(message: string, options: readonly Option<T>[], initial?: T) {
+        choices.push({
+          message,
+          options: options.map((o) => (o.hint === undefined ? o.label : `${o.label} (${o.hint})`)),
+        });
+        for (;;) {
+          const answer = next(message);
+          if (answer === "") return initial ?? (options[0] as Option<T>).value;
+          const starting = options.filter((o) => o.label.startsWith(answer));
+          const exact = starting.filter((o) => o.label.split(/\s+/)[0] === answer);
+          const picked = starting.length === 1 ? starting : exact;
+          if (picked.length === 1) return (picked[0] as Option<T>).value;
+          problem(
+            `"${answer}" doesn't name one option of: ${options.map((o) => o.label).join(" | ")}`,
+          );
+        }
+      },
+    };
+    return { prompt, ui: clackUi(out, err, verbose) };
+  };
 }
 
 /** `aws sts get-caller-identity` for a profile, answered with `account`. */

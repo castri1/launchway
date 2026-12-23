@@ -6,6 +6,7 @@ import { USAGE } from "./args.ts";
 import type { AnswersFile } from "./collect.ts";
 import {
   ALL_FLAGS,
+  CTRL_C,
   listTree,
   NO_GH,
   type Session,
@@ -13,6 +14,7 @@ import {
   signsInTo,
   tempDir,
 } from "./test-helpers.ts";
+import { ARROW } from "./ui.ts";
 import { NX_VERSION, ownVersion } from "./versions.ts";
 
 /** AWS answers for the fixture's profiles, and no gh. */
@@ -54,18 +56,18 @@ describe("--help and --version", () => {
 });
 
 describe("questions on a terminal", () => {
-  it("asks every question with its default, checks the profiles and confirms before creating", async () => {
+  it("asks every question, likely profiles first, checks them and confirms before creating", async () => {
     const s = await session([], {
       typed: [
         "acme-platform", // name
-        "", // environments: staging, prod
-        "1", // devops: acme-devops
-        "", // staging: the guess, acme-staging
-        "later", // prod
+        "", // environments: staging → prod
+        "", // devops: the likely match, acme-devops
+        "", // staging: the likely match, acme-staging
+        "Later", // prod
         "", // region: the devops profile's
         "acme", // GitHub owner
         "", // repository: the name
-        "@acme/platform",
+        "@acme/platform", // instead of the suggested @acme
         "aws-alerts@example.net",
         "", // the same email everywhere
         "", // keep the budgets
@@ -75,27 +77,64 @@ describe("questions on a terminal", () => {
       reply: aws(),
     });
     expect(s.code).toBe(1);
-    expect(s.stdout).toContain(`AWS profiles in ${path.join("fixtures", "aws.config")}`.slice(-8));
+    expect(s.choices).toEqual([
+      {
+        message: "Environments, in deployment order",
+        options: [
+          `staging ${ARROW} prod`,
+          `dev ${ARROW} qa ${ARROW} staging ${ARROW} prod`,
+          "Another list (up to 8, in deployment order)",
+        ],
+      },
+      {
+        message: "AWS account for devops (it runs the pipelines)",
+        options: [
+          "acme-devops   123456789012 (likely match)",
+          "acme-staging  234567890123",
+          "prod-admin    345678901234",
+          "legacy        account ID unknown until sign-in",
+          "Enter an account ID (for an account without a profile here)",
+          "Later (a placeholder ID until you fill it in platform/config/environments.ts)",
+        ],
+      },
+      {
+        message: "AWS account for staging",
+        // acme-devops is devops's now.
+        options: [
+          "acme-staging  234567890123 (likely match)",
+          "prod-admin    345678901234",
+          "legacy        account ID unknown until sign-in",
+          "Enter an account ID (for an account without a profile here)",
+          "Later (a placeholder ID until you fill it in platform/config/environments.ts)",
+        ],
+      },
+      {
+        message: "AWS account for prod",
+        options: [
+          "prod-admin  345678901234 (likely match)",
+          "legacy      account ID unknown until sign-in",
+          "Enter an account ID (for an account without a profile here)",
+          "Later (a placeholder ID until you fill it in platform/config/environments.ts)",
+        ],
+      },
+    ]);
     for (const line of [
-      "Repository name (the folder to create): acme-platform",
-      "Choose a number [1]: ",
-      "   1. acme-devops   123456789012",
-      "   2. acme-staging  234567890123",
-      "   3. prod-admin    345678901234",
-      "   4. legacy        account not in the file: found at the sign-in check",
-      'The devops account (it holds the pipelines): a profile number, a 12-digit account ID, "later" [1]: 1',
-      'The staging account: a profile number, a 12-digit account ID, "later" [2]: ',
-      'The prod account: a profile number, a 12-digit account ID, "later" [3]: later',
-      "AWS region of every account [eu-west-1]: ",
-      "  Profile acme-devops signs in to 123456789012 (devops).",
-      "GitHub repository name [acme-platform]: ",
-      "Send the alerts of every account (devops, staging, prod) to aws-alerts@example.net? [Y/n]: ",
-      "devops $20, staging $50, prod $50. Keep them? [Y/n]: ",
-      "design.md section 8)? [y/N]: ",
+      "┌  create-launchway ",
+      "Repository name (also the folder it creates) > acme-platform",
+      "from the 4 profiles in /nonexistent-home/fixtures/aws.config".slice(0, 21),
+      "AWS region for every account > ",
+      `Signed in: acme-devops ${ARROW} 123456789012, acme-staging ${ARROW} 234567890123`,
+      "GitHub CLI (gh) not found, so acme/acme-platform wasn't checked.",
+      "GitHub repository name > ",
+      "Platform owners (GitHub users or teams, separated by spaces)",
+      "Send the alerts of every account (devops, staging, prod) to aws-alerts@example.net? > ",
+      "Keep these monthly budgets? devops $20, staging $50, prod $50",
+      "Add the orders example?",
+      "Summary",
+      "  prod     -             later         $50/month  needs approval to deploy",
       "Fixed: $0 a month in every account.",
-      "    prod     later (333333333333 until then)  -             aws-alerts@example.net  $50/month  approval before it",
-      "? [Y/n]: n",
-      "Stopped. Nothing was created.",
+      `Create acme-platform in .${path.sep}acme-platform? > n`,
+      "└  Stopped. Nothing was created.",
     ]) {
       expect(s.stdout).toContain(line);
     }
@@ -110,15 +149,16 @@ describe("questions on a terminal", () => {
   it("takes another environment list, typed account IDs and per-account answers, asking again after a wrong one", async () => {
     const s = await session(["acme-platform", "--print-answers"], {
       typed: [
-        "3", // another list
+        "Another", // another list
         "Dev, prod", // wrong: uppercase
         "dev,qa,prod",
-        "4", // devops: legacy, account found at the sign-in check
+        "legacy", // devops: legacy, account found at the sign-in check
+        "Enter", // dev: type an ID
         "12345", // wrong: not 12 digits
-        "567890123456", // dev
-        "later", // qa: allowed (second environment)
-        "later", // prod: third environment, not allowed
-        "3", // prod: prod-admin
+        "567890123456",
+        "Later", // qa: allowed (second environment)
+        "Later", // prod: third environment, not an option
+        "prod-admin",
         "", // region: legacy's, us-east-2
         "acme",
         "platform",
@@ -142,9 +182,14 @@ describe("questions on a terminal", () => {
     });
     expect(s.stderr).toContain('"Dev" can\'t be an environment name');
     expect(s.stderr).toContain("An account ID has 12 digits.");
-    expect(s.stderr).toContain("Only devops and the first two environments may be left for later");
+    expect(s.stderr).toContain(`"Later" doesn't name one option of: prod-admin`);
     expect(s.stderr).toContain('"not-an-email" is not an email address.');
     expect(s.stderr).toContain("Type a positive number of US dollars.");
+    // devops is no likely match for dev; only the first two environments may be left for later.
+    const dev = s.choices.find((c) => c.message === "AWS account for dev");
+    expect(dev?.options.join("\n")).not.toContain("likely match");
+    const prod = s.choices.find((c) => c.message === "AWS account for prod");
+    expect(prod?.options.at(-1)).toMatch(/^Enter an account ID/);
     expect(s.code).toBe(0);
     expect(printed(s)).toEqual({
       name: "acme-platform",
@@ -162,16 +207,17 @@ describe("questions on a terminal", () => {
     });
   });
 
-  it("asks for the account of a profile the sign-in check couldn't read", async () => {
+  it("warns once about an expired sign-in, and asks for the account when going on without it", async () => {
     const s = await session(["acme-platform", "--print-answers", "--environments", "prod"], {
       typed: [
-        "4",
-        "later",
-        "",
-        "456789012345",
+        "legacy", // devops
+        "Later", // prod
+        "", // region
+        "Continue", // without checking
+        "456789012345", // the account of legacy
         "acme",
         "",
-        "@acme/platform",
+        "", // the suggested platform owner, @acme
         "a@example.net",
         "",
         "",
@@ -179,32 +225,89 @@ describe("questions on a terminal", () => {
       ],
       reply: aws({ legacy: EXPIRED }),
     });
-    expect(s.stderr).toContain("Warning: Profile legacy (devops) could not sign in");
+    expect(s.stderr).toContain("▲  The AWS sign-in has expired for legacy (devops). To sign in");
     expect(s.stderr).toContain("aws sso login --profile legacy");
+    // AWS's own message only with --verbose.
+    expect(s.stderr).not.toContain("Token has expired and refresh failed");
+    expect(s.choices.at(-1)).toEqual({
+      message: "What next?",
+      options: [
+        "Retry the sign-in check (after signing in)",
+        "Continue without checking (each sign-in is checked again when its account is set up)",
+      ],
+    });
     expect(s.stderr).toContain(
-      'Account ID of profile legacy (devops): 12 digits, or "later": 456789012345',
+      "Account ID for devops\nProfile legacy didn't sign in, so its account ID is unknown. > 456789012345",
     );
     expect(s.code).toBe(0);
     expect(printed(s).devops.account).toBe("456789012345");
+    expect(printed(s).codeowners).toEqual(["@acme"]);
     expect(printed(s).profiles).toEqual({ devops: "legacy" });
   });
 
-  it("stops when the input ends before every question is answered", async () => {
-    const s = await session([], { typed: ["acme-platform"] });
-    expect(s.code).toBe(1);
-    expect(s.stderr).toContain(
-      'create-launchway: the input ended before "Environments, in deployment order:',
+  it("checks again after signing in, and shows AWS's message with --verbose", async () => {
+    let signedIn = false;
+    const s = await session(
+      ["acme-platform", "--print-answers", "--verbose", "--environments", "prod"],
+      {
+        typed: ["acme-devops", "Later", "", "Retry", "acme", "", "", "a@example.net", "", "", ""],
+        reply: (line) => {
+          if (line.includes("--profile acme-devops")) {
+            if (signedIn) return signsInTo("123456789012");
+            signedIn = true;
+            return EXPIRED;
+          }
+          return aws()(line);
+        },
+      },
     );
+    expect(s.code).toBe(0);
+    expect(
+      s.events.filter((line) =>
+        line.startsWith("aws sts get-caller-identity --profile acme-devops"),
+      ),
+    ).toHaveLength(2);
+    expect(s.stderr).toContain(
+      "aws sts get-caller-identity --profile acme-devops: Error when retrieving token from sso: Token has expired and refresh failed",
+    );
+    expect(s.stderr).toContain(`Signed in: acme-devops ${ARROW} 123456789012`);
+    expect(printed(s).devops.account).toBe("123456789012");
+  });
+
+  it("suggests no single owner for an organization: one of its teams owns the code", async () => {
+    const s = await session(["acme-platform", "--print-answers", ...ALL_FLAGS.slice(1, 7)], {
+      typed: ["", "", "acme", "", "", "@acme/platform", "a@example.net", "", "", ""],
+      reply: (line) =>
+        line === "gh --version"
+          ? { stdout: "gh version 2.80.0" }
+          : line === "gh api repos/acme/acme-platform"
+            ? { status: 1, stderr: "gh: Not Found (HTTP 404)" }
+            : line === "gh api users/acme"
+              ? { stdout: JSON.stringify({ login: "acme", type: "Organization" }) }
+              : aws()(line),
+    });
+    expect(s.stderr).toContain("acme/acme-platform doesn't exist on GitHub yet; that's fine");
+    expect(s.stderr).toContain("Give at least one code owner, such as @acme/platform.");
+    expect(s.code).toBe(0);
+    expect(printed(s).codeowners).toEqual(["@acme/platform"]);
+  });
+
+  it("stops with exit code 130 on Ctrl+C, and creates nothing", async () => {
+    const s = await session([], { typed: ["acme-platform", CTRL_C] });
+    expect(s.code).toBe(130);
+    expect(s.stdout).toContain("└  Stopped. Nothing was created.");
+    expect(listTree(s.cwd)).toEqual([]);
   });
 
   it("refuses two accounts that are the same", async () => {
     const s = await session(["acme-platform", "--print-answers"], {
-      typed: ["", "1", "123456789012", "2"],
+      typed: ["", "acme-devops", "Enter", "123456789012", CTRL_C],
       reply: aws(),
     });
     expect(s.stderr).toContain(
       "Account 123456789012 is already devops's; each account must be different.",
     );
+    expect(s.code).toBe(130);
   });
 
   it("refuses a folder that exists and is not empty", async () => {
@@ -214,6 +317,7 @@ describe("questions on a terminal", () => {
     const s = await session(["acme-platform"], { cwd, typed: [] });
     expect(s.code).toBe(1);
     expect(s.stderr).toContain("acme-platform already exists and is not empty");
+    expect(s.stdout).toContain("└  Stopped. Nothing was created.");
   });
 });
 
@@ -325,7 +429,9 @@ describe("--answers and --print-answers", () => {
       example: false,
       profiles: { devops: "acme-devops", staging: "acme-staging" },
     });
-    expect(first.stderr).toContain("Profile acme-devops signs in to 123456789012 (devops).");
+    expect(first.stderr).toContain(
+      `Signed in: acme-devops ${ARROW} 123456789012, acme-staging ${ARROW} 234567890123`,
+    );
 
     const file = path.join(tempDir(), "answers.json");
     writeFileSync(file, first.stdout);
@@ -403,13 +509,23 @@ describe("--answers and --print-answers", () => {
 });
 
 describe("the sign-in check", () => {
-  it("warns about an expired sign-in and goes on", async () => {
+  it("warns about an expired sign-in and goes on, with AWS's message only with --verbose", async () => {
     const s = await session([...ALL_FLAGS, "--dry-run"], {
       reply: aws({ "acme-staging": EXPIRED }),
     });
     expect(s.code).toBe(0);
-    expect(s.stdout).toContain("Warning: Profile acme-staging (staging) could not sign in");
-    expect(s.stdout).toContain("aws sso login --profile acme-staging");
+    expect(s.stdout).toContain("Warning: The AWS sign-in has expired for acme-staging (staging).");
+    expect(s.stdout).toContain("\n  aws sso login --profile acme-staging\n");
+    expect(s.stdout).toContain(
+      "Continuing: each sign-in is checked again when its account is set up.",
+    );
+    expect(s.stdout).not.toContain("Token has expired");
+    const verbose = await session([...ALL_FLAGS, "--dry-run", "--verbose"], {
+      reply: aws({ "acme-staging": EXPIRED }),
+    });
+    expect(verbose.stdout).toContain(
+      "aws sts get-caller-identity --profile acme-staging: Error when retrieving token from sso: Token has expired and refresh failed",
+    );
   });
 
   it("fails when a profile signs in to another account", async () => {
@@ -437,7 +553,7 @@ describe("the sign-in check", () => {
     );
     const found = await session([...flags, "--dry-run"], { reply: aws() });
     expect(found.code).toBe(0);
-    expect(found.stdout).toMatch(/devops\s+456789012345\s+legacy/);
+    expect(found.stdout).toMatch(/devops\s+legacy\s+456789012345/);
   });
 });
 
@@ -470,7 +586,12 @@ describe("GitHub IDs", () => {
     const s = await session([...ALL_FLAGS, "--print-answers"], { reply: gh(false) });
     expect(s.code).toBe(0);
     expect(printed(s).github).toEqual({ owner: "acme", repo: "acme-platform" });
-    expect(s.stderr).toContain("trusts it by name");
+    expect(s.stderr).toContain("Found acme/acme-platform on GitHub.");
+    expect(s.stderr).not.toContain("trusts it by name");
+    const verbose = await session([...ALL_FLAGS, "--print-answers", "--verbose"], {
+      reply: gh(false),
+    });
+    expect(verbose.stderr).toContain("trusts it by name");
   });
 
   it("are left out, without failing, when gh is missing or the repository doesn't exist", async () => {
@@ -485,11 +606,15 @@ describe("GitHub IDs", () => {
           ? { stdout: "gh version 2.80.0" }
           : line === "gh api repos/acme/acme-platform"
             ? { status: 1, stderr: "gh: Not Found (HTTP 404)" }
-            : aws()(line),
+            : line === "gh api users/acme"
+              ? { stdout: JSON.stringify({ login: "acme", type: "User" }) }
+              : aws()(line),
     });
     expect(unknown.code).toBe(0);
     expect(printed(unknown).github.ids).toBeUndefined();
-    expect(unknown.stderr).toContain("acme/acme-platform is not on GitHub yet");
+    expect(unknown.stderr).toContain(
+      "acme/acme-platform doesn't exist on GitHub yet; that's fine, create it before the first push",
+    );
     expect(unknown.events).toContain("gh api users/acme");
   });
 
@@ -531,14 +656,15 @@ describe("the cost summary", () => {
       reply: aws(),
     });
     expect(s.code).toBe(0);
-    expect(s.stdout).toContain(
+    expect(s.stdout.replace(/\s+/g, " ")).toContain(
       "The prices are us-east-1's: in eu-west-1, the region you chose, they differ.",
     );
     const east = await session([...ALL_FLAGS, "--region", "us-east-1", "--dry-run"], {
       reply: aws(),
     });
     expect(east.code).toBe(0);
-    expect(east.stdout).toContain("What it costs (estimates for us-east-1");
+    expect(east.stdout).toContain("What it costs\n");
+    expect(east.stdout).toContain("Estimates for us-east-1, checked ");
     expect(east.stdout).not.toContain("The prices are us-east-1's");
   });
 });
@@ -561,13 +687,38 @@ describe("--dry-run", () => {
     ).toEqual([]);
     const target = path.join(cwd, "acme-platform");
     for (const line of [
-      `Dry run: nothing was written. In ${target}, create-launchway would:`,
-      `  3. run: pnpm add -D nx@${NX_VERSION} @launchway/nx@${ownVersion()}   (registry: http://localhost:4873/)`,
-      `  ${path.join(target, "package.json")}:`,
-      `  ${path.join(target, "pnpm-workspace.yaml")}:`,
-      `  ${path.join(target, ".launchway", "profiles.local.json")}:`,
+      "Summary\n  Repository       acme-platform, in ",
+      "What it would do\n  Dry run: nothing was written.\n",
+      "    3. install Nx and @launchway/nx (from http://localhost:4873/):",
+      `         pnpm add -D nx@${NX_VERSION} @launchway/nx@${ownVersion()}`,
+      "Dry run finished: nothing was written. --verbose also shows the files and the preset's answers.",
+    ]) {
+      expect(s.stdout).toContain(line);
+    }
+    // The files and the preset's answers only with --verbose.
+    expect(s.stdout).not.toContain("minimumReleaseAgeStrict");
+    const verbose = await session([...ALL_FLAGS, "--dry-run", "--verbose"], { reply: aws() });
+    expect(verbose.code).toBe(0);
+    for (const line of [
+      `  ${path.join(target.replace(cwd, verbose.cwd), "package.json")}:`,
+      `  ${path.join(target.replace(cwd, verbose.cwd), ".launchway", "profiles.local.json")}:`,
       '        "123456789012": "acme-devops",',
       "      minimumReleaseAgeStrict: true",
+      "  The answers the preset gets:",
+    ]) {
+      expect(verbose.stdout).toContain(line);
+    }
+  });
+
+  it("draws the same summary and plan in clack's frame on a terminal", async () => {
+    const s = await session([...ALL_FLAGS, "--dry-run"], { typed: ["", "", "", ""], reply: aws() });
+    expect(s.code).toBe(0);
+    for (const line of [
+      "◇  Summary ",
+      "◇  What it costs ",
+      "◇  What it would do ",
+      "│  Dry run: nothing was written.",
+      "└  Dry run finished: nothing was written.",
     ]) {
       expect(s.stdout).toContain(line);
     }

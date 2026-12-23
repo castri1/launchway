@@ -13,8 +13,10 @@ import {
 } from "@launchway/config";
 import { type CommandRunner, type Profile, parseAwsConfig } from "@launchway/platform-shared";
 import { type Flags, GITHUB_OWNER, GITHUB_REPO, githubProblem, UsageError } from "./args.ts";
-import { checkSignIns, lookUpGitHubIds } from "./checks.ts";
-import type { Choice, Prompt } from "./prompt.ts";
+import { checkSignIns, lookUpGitHubIds, signInReport } from "./checks.ts";
+import { profileLabel, rankProfiles } from "./profiles.ts";
+import type { Option, Prompt } from "./prompt.ts";
+import { ARROW, type Ui } from "./ui.ts";
 
 /** What --answers reads and --print-answers writes: the answers and the chosen profiles. */
 export interface AnswersFile extends LaunchwayAnswers {
@@ -58,8 +60,10 @@ export interface CollectDeps {
   /** The AWS config file (`awsConfigPath`) and its text, if it exists. */
   readonly awsConfigPath: string;
   readonly awsConfigText?: string;
-  /** Lines for the person (progress, warnings). */
-  readonly log: (line: string) => void;
+  /** The home folder, to show the config file as `~/.aws/config`. */
+  readonly home?: string;
+  /** What the person reads: progress, warnings, details. */
+  readonly ui: Ui;
   /** Throws `CheckFailed`, or returns a problem, when `<name>` can't be created here. */
   readonly checkTarget: (name: string) => string | undefined;
   /** Whether confirmation will be needed (not --dry-run or --print-answers). */
@@ -121,27 +125,15 @@ const splitList = (text: string) =>
     .map((item) => item.trim())
     .filter((item) => item !== "");
 
-/** The profiles of the AWS config file, as printed before the account questions. */
-export function profileList(profiles: readonly Profile[], configPath: string): string[] {
-  if (profiles.length === 0) {
-    return [
-      `No AWS profiles in ${configPath}. Type account IDs, or "later" to fill them in later.`,
-    ];
-  }
-  const width = Math.max(...profiles.map((profile) => profile.name.length));
-  return [
-    `AWS profiles in ${configPath}:`,
-    ...profiles.map(
-      (profile, i) =>
-        `  ${String(i + 1).padStart(2)}. ${profile.name.padEnd(width)}  ${
-          profile.account ?? "account not in the file: found at the sign-in check"
-        }`,
-    ),
-  ];
+/** The config file as the person knows it: `~/.aws/config` when it is in the home folder. */
+export function shownConfigPath(configPath: string, home: string | undefined): string {
+  return home !== undefined && home !== "" && configPath.startsWith(`${home}/`)
+    ? `~/${configPath.slice(home.length + 1)}`
+    : configPath;
 }
 
 export async function collect(deps: CollectDeps): Promise<Collected> {
-  const { flags, prompt, log } = deps;
+  const { flags, prompt, ui } = deps;
   const file = deps.file ?? {};
   const missing: [flag: string, what: string][] = [];
   // The file's GitHub repository goes into gh commands: check it like --github, before any runs.
@@ -161,7 +153,8 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
     const target = deps.checkTarget(name);
     if (target !== undefined) throw new CheckFailed(target);
   } else if (prompt) {
-    name = await prompt.ask("Repository name (the folder to create)", {
+    name = await prompt.text("Repository name (also the folder it creates)", {
+      placeholder: "acme-platform",
       check: (answer) => nameProblem(answer) ?? deps.checkTarget(answer),
     });
   } else {
@@ -174,18 +167,23 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   // 2. Environments.
   let environments = flags.environments ?? file.environments?.map((env) => env.name);
   if (environments === undefined && prompt) {
-    const choices: Choice<string[] | undefined>[] = [
-      { label: "staging, prod", value: DEFAULT_ENVIRONMENTS },
-      { label: "dev, qa, staging, prod", value: FOUR_ENVIRONMENTS },
-      { label: "another list", value: undefined },
+    const choices: Option<"two" | "four" | "other">[] = [
+      { value: "two", label: DEFAULT_ENVIRONMENTS.join(` ${ARROW} `) },
+      { value: "four", label: FOUR_ENVIRONMENTS.join(` ${ARROW} `) },
+      { value: "other", label: "Another list", hint: "up to 8, in deployment order" },
     ];
+    const picked = await prompt.select("Environments, in deployment order", choices, "two");
     environments =
-      (await prompt.choose("Environments, in deployment order:", choices, 0)) ??
-      splitList(
-        await prompt.ask("Environments, in deployment order, comma-separated", {
-          check: (answer) => environmentsProblem(splitList(answer)),
-        }),
-      );
+      picked === "two"
+        ? DEFAULT_ENVIRONMENTS
+        : picked === "four"
+          ? FOUR_ENVIRONMENTS
+          : splitList(
+              await prompt.text("Environments, in deployment order, separated by commas", {
+                placeholder: "dev, staging, prod",
+                check: (answer) => environmentsProblem(splitList(answer)),
+              }),
+            );
   }
   environments ??= DEFAULT_ENVIRONMENTS;
   const envProblem = environmentsProblem(environments);
@@ -204,7 +202,17 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
     allowLater: index < PLACEHOLDER_COUNT,
     later: false,
   }));
-  if (prompt) for (const line of profileList(profiles, deps.awsConfigPath)) log(line);
+  const shownConfig = shownConfigPath(deps.awsConfigPath, deps.home);
+  let introduced = false;
+  const introduce = () => {
+    if (introduced) return;
+    introduced = true;
+    ui.info(
+      profiles.length === 0
+        ? `No AWS profiles in ${shownConfig}: type account IDs, or leave them for later.`
+        : `Pick the AWS account of devops and of each environment, from the ${profiles.length} profile${profiles.length === 1 ? "" : "s"} in ${shownConfig}.`,
+    );
+  };
 
   for (const slot of slots) {
     const isDevops = slot.index === 0;
@@ -223,7 +231,8 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
 
     if (profile === undefined && accountText === undefined) {
       if (prompt) {
-        await askAccount(prompt, slot, slots, profiles);
+        introduce();
+        await askAccount(prompt, slot, slots, profiles, environments);
       } else {
         const later = slot.allowLater ? "|later" : "";
         missing.push(
@@ -288,7 +297,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
     DEFAULT_REGION;
   let region = flags.region ?? file.region;
   if (region === undefined && prompt) {
-    region = await prompt.ask("AWS region of every account", {
+    region = await prompt.text("AWS region for every account", {
       default: regionDefault,
       check: (answer) =>
         REGION.test(answer) ? undefined : `"${answer}" is not a region, such as us-east-1.`,
@@ -303,27 +312,63 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   // run fails anyway: nothing more is asked of AWS or GitHub.
   const withProfile = slots.filter((slot) => slot.profile !== undefined);
   if (withProfile.length > 0 && !flags.skipSignInCheck && missing.length === 0) {
-    log("Checking that each profile can sign in (aws sts get-caller-identity)…");
-    const result = await checkSignIns(
-      deps.runner,
-      withProfile.map((slot) => ({
-        slot: slot.name,
-        profile: slot.profile as string,
-        ...(slot.account === undefined ? {} : { account: slot.account }),
-      })),
-    );
-    for (const line of result.ok) log(`  ${line}`);
-    for (const line of result.warnings) log(`  Warning: ${line}`);
-    if (result.errors.length > 0) throw new CheckFailed(result.errors.join("\n"));
-    for (const slot of withProfile) slot.account ??= result.accounts.get(slot.name);
+    let pending = withProfile;
+    for (;;) {
+      const progress = ui.progress(
+        "Checking that each profile can sign in (aws sts get-caller-identity)",
+      );
+      const result = await checkSignIns(
+        deps.runner,
+        pending.map((slot) => ({
+          slot: slot.name,
+          profile: slot.profile as string,
+          ...(slot.account === undefined ? {} : { account: slot.account }),
+        })),
+      );
+      if (result.errors.length > 0) {
+        progress.fail("A profile signs in to another account than the one chosen");
+        throw new CheckFailed(result.errors.join("\n"));
+      }
+      const report = signInReport(result, profiles, ui.verbose);
+      if (report.warnings.length === 0) progress.done(report.summary);
+      else progress.warn(report.summary);
+      for (const slot of pending) slot.account ??= result.accounts.get(slot.name);
+      for (const warning of report.warnings) ui.warn(warning);
+      for (const detail of report.details) ui.detail(detail);
+      if (!report.retryable) break;
+      if (!prompt) {
+        ui.info("Continuing: each sign-in is checked again when its account is set up.");
+        break;
+      }
+      const retry = await prompt.select(
+        "What next?",
+        [
+          { value: true, label: "Retry the sign-in check", hint: "after signing in" },
+          {
+            value: false,
+            label: "Continue without checking",
+            hint: "each sign-in is checked again when its account is set up",
+          },
+        ],
+        true,
+      );
+      if (!retry) break;
+      const failed = new Set(
+        result.outcomes.filter((o) => o.status !== "ok").map((o) => o.profile),
+      );
+      pending = pending.filter((slot) => failed.has(slot.profile as string));
+    }
   }
   const unknownAccounts = slots.filter((s) => s.profile !== undefined && s.account === undefined);
   for (const slot of missing.length === 0 ? unknownAccounts : []) {
     const isDevops = slot.index === 0;
     if (prompt) {
-      const answer = await prompt.ask(
-        `Account ID of profile ${slot.profile} (${slot.name}): 12 digits${slot.allowLater ? ', or "later"' : ""}`,
-        { check: (text) => accountProblem(text, slot, slots) },
+      const answer = await prompt.text(
+        `Account ID for ${slot.name}\nProfile ${slot.profile} didn't sign in, so its account ID is unknown.`,
+        {
+          placeholder: `12 digits${slot.allowLater ? ', or "later"' : ""}`,
+          check: (text) => accountProblem(text, slot, slots),
+        },
       );
       if (answer === "later") slot.later = true;
       else slot.account = answer;
@@ -352,33 +397,55 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   let github: { owner: string; repo: string; ids?: { owner: number; repo: number } } | undefined =
     flags.github ?? (file.github === undefined ? undefined : { ...file.github });
   if (github === undefined && prompt) {
-    const owner = await prompt.ask("GitHub owner of the repository (a user or an organization)", {
+    const owner = await prompt.text("GitHub owner of the repository (a user or an organization)", {
+      placeholder: "acme",
       check: (answer) =>
         GITHUB_OWNER.test(answer) ? undefined : "Type a GitHub user or organization name.",
     });
-    const repo = await prompt.ask("GitHub repository name", {
+    const repo = await prompt.text("GitHub repository name", {
       ...(name === undefined ? {} : { default: name }),
       check: (answer) =>
         GITHUB_REPO.test(answer) ? undefined : "Type a repository name, such as acme-platform.",
     });
     github = { owner, repo };
   }
+  let ownerType: "User" | "Organization" | undefined;
   if (github === undefined) {
     missing.push(["--github <owner>/<repo>", "the GitHub repository that will hold the code"]);
   } else if ((github.ids === undefined || flags.github !== undefined) && missing.length === 0) {
+    const progress = ui.progress(`Checking ${github.owner}/${github.repo} on GitHub`);
     const lookup = await lookUpGitHubIds(deps.runner, github.owner, github.repo);
-    if (lookup.problem !== undefined) throw new CheckFailed(lookup.problem);
-    log(lookup.note);
+    if (lookup.problem !== undefined) {
+      progress.fail(`GitHub has no user or organization named ${github.owner}`);
+      throw new CheckFailed(lookup.problem);
+    }
+    if (lookup.level === "warn") progress.warn(lookup.note);
+    else progress.done(lookup.note);
+    if (lookup.detail !== undefined) ui.detail(lookup.detail);
+    ownerType = lookup.ownerType;
     github = { owner: github.owner, repo: github.repo, ...(lookup.ids ? { ids: lookup.ids } : {}) };
   }
 
   // 7. Code owners.
   let codeowners = flags.codeowners ?? file.codeowners?.slice();
   if (codeowners === undefined && prompt) {
+    const owner = github?.owner;
+    // An organization can't own code itself: one of its teams does.
+    const suggested =
+      owner === undefined ? undefined : ownerType === "Organization" ? undefined : `@${owner}`;
     codeowners = splitList(
-      await prompt.ask(
-        "Platform owners for .github/CODEOWNERS (GitHub handles, such as @acme/platform or @jane)",
-        { check: (answer) => codeownersProblem(splitList(answer)) },
+      await prompt.text(
+        [
+          "Platform owners (GitHub users or teams, separated by spaces)",
+          "They must review every change to accounts, pipelines, CI and agent instructions;",
+          "GitHub enforces it with .github/CODEOWNERS.",
+        ].join("\n"),
+        {
+          ...(suggested === undefined
+            ? { placeholder: owner === undefined ? "@acme/platform" : `@${owner}/platform` }
+            : { default: suggested }),
+          check: (answer) => codeownersProblem(splitList(answer)),
+        },
       ),
     );
   }
@@ -405,9 +472,9 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   }
   const noEmail = slots.filter((slot) => !emails.has(slot.name));
   if (noEmail.length > 0 && prompt) {
-    const email = await prompt.ask(
-      "Email for alerts and budget warnings: a role address that outlives people, such as aws-alerts@example.com",
-      { check: emailProblem },
+    const email = await prompt.text(
+      "Email for alerts and budget warnings\nA role address that outlives people works best.",
+      { placeholder: "aws-alerts@example.com", check: emailProblem },
     );
     const all =
       noEmail.length === 1 ||
@@ -420,7 +487,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
         slot.name,
         all
           ? email
-          : await prompt.ask(`Email for ${slot.name}'s alerts`, {
+          : await prompt.text(`Email for ${slot.name}'s alerts`, {
               default: email,
               check: emailProblem,
             }),
@@ -453,7 +520,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   if (noBudget.length > 0 && prompt) {
     const list = noBudget.map((slot) => `${slot.name} $${defaultBudget(slot)}`).join(", ");
     const keep = await prompt.confirm(
-      `Monthly budgets (an email at 80% of actual and 100% of forecast spend; free): ${list}. Keep them?`,
+      `Keep these monthly budgets? ${list}\nA budget is free: it emails at 80% of actual and 100% of forecast spend.`,
       true,
     );
     for (const slot of noBudget) {
@@ -462,7 +529,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
         keep
           ? defaultBudget(slot)
           : Number(
-              await prompt.ask(`Monthly budget of ${slot.name} in US dollars`, {
+              await prompt.text(`Monthly budget of ${slot.name}, in US dollars`, {
                 default: String(defaultBudget(slot)),
                 check: (text) =>
                   Number.isFinite(Number(text)) && Number(text) > 0
@@ -480,7 +547,7 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   let example = flags.example ?? file.example;
   if (example === undefined && prompt) {
     example = await prompt.confirm(
-      "Add the orders example (a domain with an API and a worker, design.md section 8)?",
+      "Add the orders example?\nA domain with an API and a worker to learn from (design.md section 8).",
       false,
     );
   }
@@ -561,59 +628,62 @@ function accountProblem(text: string, slot: Slot, slots: readonly Slot[]): strin
   return undefined;
 }
 
-/** Asks for one account: a profile from the list, an account ID, or "later". */
+/** Asks for one account: a profile from the list (likely ones first), an account ID, or later. */
 async function askAccount(
   prompt: Prompt,
   slot: Slot,
   slots: readonly Slot[],
   profiles: readonly Profile[],
+  environments: readonly string[],
 ): Promise<void> {
-  const free = profiles.filter(
-    (profile) => profile.account === undefined || !slots.some((s) => s.account === profile.account),
+  const others = ["devops", ...environments].filter((name) => name !== slot.name);
+  const { ranked, likely } = rankProfiles(profiles, slot.name, others, (profile) =>
+    slots.some(
+      (s) =>
+        s !== slot &&
+        (s.profile === profile.name ||
+          (profile.account !== undefined && s.account === profile.account)),
+    ),
   );
-  const guess = free.filter((profile) => profile.name.toLowerCase().includes(slot.name));
-  const defaultAnswer =
-    guess.length === 1
-      ? String(profiles.indexOf(guess[0] as Profile) + 1)
-      : slot.allowLater
-        ? "later"
-        : undefined;
-  const what =
-    slot.index === 0 ? "devops account (it holds the pipelines)" : `${slot.name} account`;
-  const options = [
-    ...(profiles.length > 0 ? ["a profile number"] : []),
-    "a 12-digit account ID",
-    ...(slot.allowLater ? ['"later"'] : []),
+  type Pick = { kind: "profile"; profile: Profile } | { kind: "id" } | { kind: "later" };
+  const width = Math.max(0, ...ranked.map((profile) => profile.name.length));
+  const byProfile = new Map<Profile, Pick>(
+    ranked.map((profile) => [profile, { kind: "profile", profile }]),
+  );
+  const typed: Pick = { kind: "id" };
+  const later: Pick = { kind: "later" };
+  const options: Option<Pick>[] = [
+    ...ranked.map((profile) => ({
+      value: byProfile.get(profile) as Pick,
+      label: profileLabel(profile, width),
+      ...(profile === likely ? { hint: "likely match" } : {}),
+    })),
+    { value: typed, label: "Enter an account ID", hint: "for an account without a profile here" },
+    ...(slot.allowLater
+      ? [
+          {
+            value: later,
+            label: "Later",
+            hint: "a placeholder ID until you fill it in platform/config/environments.ts",
+          },
+        ]
+      : []),
   ];
-  const answer = await prompt.ask(`The ${what}: ${options.join(", ")}`, {
-    ...(defaultAnswer === undefined ? {} : { default: defaultAnswer }),
-    check: (text) => {
-      const profile = /^\d{1,3}$/.test(text)
-        ? profiles[Number(text) - 1]
-        : profiles.find((p) => p.name === text);
-      if (profile !== undefined) {
-        const other = slots.find(
-          (s) => s !== slot && profile.account !== undefined && s.account === profile.account,
-        );
-        return other === undefined
-          ? undefined
-          : `Profile ${profile.name} is for account ${profile.account}, already ${other.name}'s; each account must be different.`;
-      }
-      if (/^\d{1,3}$/.test(text))
-        return `Type a number from 1 to ${profiles.length}, a 12-digit account ID or "later".`;
-      return accountProblem(text, slot, slots);
-    },
-  });
-  const profile = /^\d{1,3}$/.test(answer)
-    ? profiles[Number(answer) - 1]
-    : profiles.find((p) => p.name === answer);
-  if (profile !== undefined) {
-    slot.profile = profile.name;
-    if (profile.account !== undefined) slot.account = profile.account;
-  } else if (answer === "later") {
+  const initial =
+    likely !== undefined ? byProfile.get(likely) : slot.allowLater ? later : undefined;
+  const what = slot.index === 0 ? "devops (it runs the pipelines)" : slot.name;
+  const pick = await prompt.select(`AWS account for ${what}`, options, initial);
+  if (pick.kind === "profile") {
+    slot.profile = pick.profile.name;
+    if (pick.profile.account !== undefined) slot.account = pick.profile.account;
+  } else if (pick.kind === "later") {
     slot.later = true;
   } else {
-    slot.account = answer;
+    slot.account = await prompt.text(`Account ID for ${slot.name}`, {
+      placeholder: "12 digits",
+      check: (text) =>
+        text === "later" ? "An account ID has 12 digits." : accountProblem(text, slot, slots),
+    });
   }
 }
 
