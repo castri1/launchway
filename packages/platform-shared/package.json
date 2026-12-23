@@ -1,6 +1,6 @@
 {
   "name": "@launchway/platform-shared",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Code the platform's tools share: the list of deploy units that get a pipeline (with their pipeline compute), and the AWS profile lookup by account ID.",
   "license": "MIT",
   "repository": {
