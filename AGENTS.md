@@ -69,7 +69,8 @@ own rules, from `packages/nx/src/preset/files/` (their `AGENTS.md`), which are a
    never `pnpm publish`, `npm publish` or `dev/release/publish.ts` from a machine. Agents help
    with releases:
    - Anytime: `pnpm packages:release status` and `prepare <version>`, and reading npm and GitHub
-     (`npm view`, `npm trust list`, `npm stage list`, `gh run view`).
+     (`npm view`, `gh run view`; `npm trust list` and `npm stage list` ask first, like every
+     `npm trust` and `npm stage` command).
    - Only after the owner's yes, in their own message, naming the step and the version or
      package: `pnpm packages:release tag --confirm v<version>` and `approve --confirm
      v<version>`; adding or removing a trusted publisher (`npm trust`); `npm stage reject`,

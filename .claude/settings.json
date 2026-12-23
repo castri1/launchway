@@ -24,6 +24,7 @@
       "Bash(npx publish*)",
       "Bash(*dev/release/publish.ts*)",
       "Bash(*dev/release/release.ts*)",
+      "Bash(*packages:release setup*)",
       "Bash(git push*--tags*)",
       "Bash(git push*--follow-tags*)",
       "Bash(git push * v*)",
@@ -47,15 +48,10 @@
       "mcp__plugin_aws-core_aws-mcp__aws___run_script",
       "Bash(*packages:release tag*)",
       "Bash(*packages:release approve*)",
-      "Bash(npm trust github*)",
-      "Bash(npm trust gitlab*)",
-      "Bash(npm trust circleci*)",
-      "Bash(npm trust revoke*)",
-      "Bash(npm stage publish*)",
-      "Bash(npm stage approve*)",
-      "Bash(npm stage reject*)",
-      "Bash(npm deprecate*)",
-      "Bash(npm access set*)"
+      "Bash(*npm*trust*)",
+      "Bash(*npm*stage*)",
+      "Bash(*npm*deprecate*)",
+      "Bash(*npm*access*set*)"
     ]
   }
 }
