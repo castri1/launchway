@@ -24,6 +24,13 @@ export interface EnvironmentAnswers {
   /** Lowercase name, such as `staging`. */
   readonly name: string;
   /**
+   * Whether this environment is production. When no environment says so, the one named `prod`
+   * or `production` is, else the last one (`defaultProduction`).
+   */
+  readonly production?: boolean;
+  /** Whether a person approves each deploy to this environment. Production always needs one. */
+  readonly approvalBefore?: boolean;
+  /**
    * The 12-digit account ID, or undefined for an account set up later: it gets a placeholder
    * (`placeholderAccountId`), and the pipelines stop before it until the real ID is filled in.
    */
@@ -101,11 +108,34 @@ export function placeholderAccountId(index: number): string {
 }
 
 /**
+ * The environment that is production when the answers don't say: the one named `prod` or
+ * `production`, else the last one, which is what `isProduction` falls back to. Undefined when
+ * both names are there: then the answers must say which (`production`).
+ */
+export function defaultProduction(
+  environments: readonly { readonly name: string }[],
+): string | undefined {
+  const named = environments.filter((env) => env.name === "prod" || env.name === "production");
+  if (named.length > 1) return undefined;
+  return named[0]?.name ?? environments.at(-1)?.name;
+}
+
+/** The names of the production environments of the answers: those marked, else `defaultProduction`. */
+export function productionOf(environments: readonly EnvironmentAnswers[]): string[] {
+  const marked = environments.filter((env) => env.production === true).map((env) => env.name);
+  if (marked.length > 0) return marked;
+  const fallback = defaultProduction(environments);
+  return fallback === undefined ? [] : [fallback];
+}
+
+/**
  * The repository's config, from the answers. Environment `i` (0-based) gets the address range
- * `10.<10 × (i + 1)>.0.0/16`; the last environment gets an approval before it; NAT `none`, every
- * security module off, project APIs without WAF or domain, event retention 1 day, and no
- * `accountSetupVersion` (the pipelines stop before an approval environment until a person has
- * deployed the account setup and raised it).
+ * `10.<10 × (i + 1)>.0.0/16`; production (`productionOf`) gets `production: true` and
+ * `approvalBefore: true` (production always has an approval; writing both keeps it if one is
+ * lost), and the other environments chosen get `approvalBefore`; NAT
+ * `none`, every security module off, project APIs without WAF or domain, event retention 1 day,
+ * and no `accountSetupVersion` (the pipelines stop before an approval environment until a
+ * person has deployed the account setup and raised it).
  */
 export function configFromAnswers(answers: LaunchwayAnswers): LaunchwayConfig {
   const devops: DevopsAccount = {
@@ -123,7 +153,7 @@ export function configFromAnswers(answers: LaunchwayAnswers): LaunchwayConfig {
     },
     security: SECURITY_OFF,
   };
-  const last = answers.environments.length - 1;
+  const production = new Set(productionOf(answers.environments));
   const environments: EnvironmentConfig[] = answers.environments.map((env, i) => ({
     name: env.name,
     account: env.account ?? placeholderAccountId(i + 1),
@@ -132,7 +162,10 @@ export function configFromAnswers(answers: LaunchwayAnswers): LaunchwayConfig {
     nat: NAT,
     security: SECURITY_OFF,
     projectApis: { attachWaf: false, mapToDomain: false },
-    ...(i === last && last > 0 ? { approvalBefore: true } : {}),
+    // Production gets approvalBefore too: if `production` were ever lost, it would still keep its
+    // approval.
+    ...(production.has(env.name) ? { production: true as const } : {}),
+    ...(production.has(env.name) || env.approvalBefore === true ? { approvalBefore: true } : {}),
     budget: { monthlyUsd: env.budgetUsd ?? DEFAULT_BUDGET_USD.environment, email: env.alertEmail },
     alertEmail: env.alertEmail,
     events: { retentionDays: 1 },
@@ -181,6 +214,22 @@ export function validateAnswers(answers: LaunchwayAnswers): string[] {
     if (budget !== undefined && !(Number.isFinite(budget) && budget > 0)) {
       problems.push(`The budget of ${label} must be a positive number of US dollars.`);
     }
+  }
+  for (const env of answers.environments) {
+    for (const field of ["production", "approvalBefore"] as const) {
+      const value: unknown = env[field];
+      if (value !== undefined && typeof value !== "boolean") {
+        problems.push(`Environment "${env.name}": ${field} must be true or false.`);
+      }
+    }
+  }
+  if (
+    !answers.environments.some((env) => env.production === true) &&
+    defaultProduction(answers.environments) === undefined
+  ) {
+    problems.push(
+      'Both "prod" and "production" are environments: say which one is production (--production <environment>, or production: true in the answers file).',
+    );
   }
   const missingIds = answers.environments.filter(
     (env, i) => env.account === undefined && i + 1 >= PLACEHOLDER_COUNT,
