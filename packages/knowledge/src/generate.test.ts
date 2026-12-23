@@ -110,6 +110,34 @@ describe("generateCatalog", async () => {
     ]);
   });
 
+  it("reads where suppressions are declared when @launchway/cdk-patterns is installed from npm", async () => {
+    // CDK's trace folds every frame in node_modules: suppress() and a pattern's own call are not
+    // in it. suppress() records its call site, and the catalog reads that.
+    const installed = await generateCatalog(createFixtureRepo({ patterns: "installed" }));
+    const project = installed.projects.find((p) => p.name === "cart-api");
+    expect(
+      project?.suppressions.map((s) => [s.rule, s.declaredAt, s.calledFrom, s.environments]),
+    ).toEqual([
+      [
+        "AwsSolutions-COG4",
+        "@launchway/cdk-patterns/dist/api.js",
+        "domains/shop/projects/cart-api/infra/src/stack.ts",
+        undefined,
+      ],
+      ["AwsSolutions-DDB3", "domains/shop/projects/cart-api/infra/src/stack.ts", null, ["staging"]],
+    ]);
+  });
+
+  it("reads a suppression's file from the folded trace of a version that recorded no call site", async () => {
+    const old = await generateCatalog(createFixtureRepo({ patterns: "installed-without-sites" }));
+    const project = old.projects.find((p) => p.name === "cart-api");
+    expect(project?.suppressions.map((s) => [s.rule, s.declaredAt, s.calledFrom])).toEqual([
+      // A pattern's suppression: the fold names the pattern, not suppress(), so its file is lost.
+      ["AwsSolutions-COG4", null, "domains/shop/projects/cart-api/infra/src/stack.ts"],
+      ["AwsSolutions-DDB3", "domains/shop/projects/cart-api/infra/src/stack.ts", null],
+    ]);
+  });
+
   it("reads the domain's flags, per environment, from the hosted configuration of its infra", () => {
     const shop = catalog.domains[0];
     expect(shop?.flagsFile).toBe("domains/shop/infra/flags.json");

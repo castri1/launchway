@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   CfnResource,
   type IPolicyValidationContext,
@@ -19,6 +21,17 @@ const MIN_REASON_LENGTH = 20;
 const ACKNOWLEDGED = Validations.ACKNOWLEDGED_RULES_METADATA_KEY;
 /** cdk-nag 2's suppression metadata. cdk-nag 3 ignores it, so it would only hide a mistake. */
 const CDK_NAG_METADATA = "cdk_nag";
+
+/**
+ * The metadata entry `suppress()` writes next to each acknowledgement: the rule and the call
+ * stack of the `suppress()` call, as absolute `file:line` locations, its caller first. The
+ * knowledge catalog reads it to say where a suppression is declared. CDK's own trace of the
+ * acknowledgement can't say: it folds every frame inside `node_modules` into one line, so in a
+ * repository that installs this package, `suppress()` and its caller disappear from it.
+ */
+export const SUPPRESSION_SITE_METADATA = "launchway:suppression-site";
+/** Frames recorded per suppress() call: enough to pass through nested patterns to the stack file. */
+const SITE_FRAMES = 30;
 
 /** What to write instead of any other kind of suppression. */
 export const SUPPRESS_USAGE =
@@ -107,6 +120,7 @@ export function suppress(
     }
   }
 
+  const frames = callSite();
   if (Stage.isStage(scope) || Stack.isStack(scope)) {
     throw new Error(
       `suppress(${requested.map((r) => r.id).join(", ")}) on ${scope.node.path || "the app"}: suppress on the construct that has the finding (the path in the synth error) or one of its parents, not on a whole stack or app. A stack-wide suppression also hides findings in resources added later.`,
@@ -123,7 +137,45 @@ export function suppress(
     // Mark the entry just written, so checkSuppressions() can tell it from other acknowledgements.
     const entry = scope.node.metadata.at(-1);
     if (entry?.type === ACKNOWLEDGED) WRITTEN.set(entry, JSON.stringify(entry.data));
+    scope.node.addMetadata(SUPPRESSION_SITE_METADATA, { rule: id, frames }, { stackTrace: false });
   }
+}
+
+/**
+ * The call stack of a `suppress()` call, without `suppress()` itself, as absolute `file:line`
+ * locations: its caller first. Frames without a file (Node.js internals, `<anonymous>`) are left
+ * out.
+ */
+function callSite(): string[] {
+  const holder: { stack?: string } = {};
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = SITE_FRAMES;
+  try {
+    Error.captureStackTrace(holder, suppress);
+  } finally {
+    Error.stackTraceLimit = limit;
+  }
+  return (holder.stack ?? "")
+    .split("\n")
+    .map(frameFileLine)
+    .filter((frame) => frame !== null);
+}
+
+/** `    at fn (file:///repo/x.ts:12:5)` or `    at /repo/x.js:12:5` → `/repo/x.ts:12`. */
+export function frameFileLine(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("at ")) return null;
+  const location = /\(([^()]+)\)$/.exec(trimmed)?.[1] ?? trimmed.slice(3);
+  const match = /^(.+?):(\d+)(?::\d+)?$/.exec(location);
+  if (!match) return null;
+  const [, where, lineNumber] = match as unknown as [string, string, string];
+  let file: string;
+  try {
+    file = where.startsWith("file:") ? fileURLToPath(where) : where;
+  } catch {
+    return null;
+  }
+  return path.isAbsolute(file) ? `${file}:${lineNumber}` : null;
 }
 
 /**

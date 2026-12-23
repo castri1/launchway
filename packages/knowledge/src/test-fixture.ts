@@ -185,17 +185,71 @@ function cartTemplate(env: string) {
   };
 }
 
-const ack = (rule: string, reason: string, frames: string[]) => ({
+const ack = (rule: string, reason: string, trace: string[]) => ({
   type: "aws:cdk:acknowledged-rules",
   data: { [`Annotation::${rule}`]: reason },
-  trace: ["    ...Validations.acknowledge in .pnpm...", ...frames],
+  trace,
 });
 
-function cartMetadata(root: string, env: string, shift: number) {
+/** The entry suppress() writes next to its acknowledgement: its call stack, the caller first. */
+const site = (rule: string, frames: string[]) => ({
+  type: "launchway:suppression-site",
+  data: { rule, frames },
+});
+
+/**
+ * How `@launchway/cdk-patterns` was there when the stacks were synthesized:
+ * - `workspace`: from source in the repository (Launchway's own), so CDK's traces show it;
+ * - `installed`: from `node_modules`, so CDK's traces fold its frames into one line, and
+ *   suppress() recorded its call site;
+ * - `installed-without-sites`: the same, from a version whose suppress() recorded none (0.1.0).
+ */
+export type PatternsShape = "workspace" | "installed" | "installed-without-sites";
+
+function cartMetadata(root: string, env: string, shift: number, shape: PatternsShape) {
   const stack = `shop-cart-api-${env}`;
   const id = (constructPath: string, logicalId: string) => ({
     [`/${stack}/${constructPath}`]: [{ type: "aws:cdk:logicalId", data: logicalId }],
   });
+  const stackFile = `${root}/domains/shop/projects/cart-api/infra/src/stack.ts`;
+  const installed = `${root}/node_modules/.pnpm/@launchway+cdk-patterns@0.2.0_aws-cdk-lib@2.279.0/node_modules/@launchway/cdk-patterns/dist`;
+  const suppressions = (
+    rule: string,
+    reason: string,
+    viaPattern: boolean,
+    stackLine: number,
+  ): object[] => {
+    if (shape === "workspace") {
+      return [
+        ack(rule, reason, [
+          "    ...Validations.acknowledge in .pnpm...",
+          `    at suppress (file://${root}/packages/cdk-patterns/src/suppress.ts:32:25)`,
+          ...(viaPattern
+            ? [
+                `    at new ProjectApi (file://${root}/packages/cdk-patterns/src/api.ts:${146 + shift}:5)`,
+              ]
+            : []),
+          `    at Object.build (file://${stackFile}:${stackLine}:15)`,
+        ]),
+      ];
+    }
+    const folded = viaPattern ? "new ProjectApi in .pnpm" : "suppress in .pnpm";
+    return [
+      ack(rule, reason, [
+        `    ...Validations.acknowledge, ${folded}...`,
+        `    at Object.build (file://${stackFile}:${stackLine}:15)`,
+      ]),
+      ...(shape === "installed"
+        ? [
+            site(rule, [
+              ...(viaPattern ? [`${installed}/api.js:${146 + shift}`] : []),
+              `${stackFile}:${stackLine}`,
+              `${installed}/app.js:223`,
+            ]),
+          ]
+        : []),
+    ];
+  };
   return {
     ...id("Items/Resource", "Items1"),
     ...id("AddItem/Resource", "AddItem1"),
@@ -203,21 +257,20 @@ function cartMetadata(root: string, env: string, shift: number) {
     ...id("Api/Api/Resource", "Api1"),
     ...id("Api/Api/Default/items/Resource", "ApiItems1"),
     ...id("Api/Api/Default/items/POST/Resource", "ApiItemsPost1"),
-    [`/${stack}/Api`]: [
-      ack("AwsSolutions-COG4", "IAM authorization is the default in this repository.", [
-        `    at suppress (file://${root}/packages/cdk-patterns/src/suppress.ts:32:25)`,
-        `    at new ProjectApi (file://${root}/packages/cdk-patterns/src/api.ts:${146 + shift}:5)`,
-        `    at Object.build (file://${root}/domains/shop/projects/cart-api/infra/src/stack.ts:${3 + shift}:15)`,
-      ]),
-    ],
+    [`/${stack}/Api`]: suppressions(
+      "AwsSolutions-COG4",
+      "IAM authorization is the default in this repository.",
+      true,
+      3 + shift,
+    ),
     ...(env === "staging"
       ? {
-          [`/${stack}/Items`]: [
-            ack("AwsSolutions-DDB3", "Staging data can be recreated.", [
-              `    at suppress (file://${root}/packages/cdk-patterns/src/suppress.ts:32:25)`,
-              `    at Object.build (file://${root}/domains/shop/projects/cart-api/infra/src/stack.ts:${5 + shift}:5)`,
-            ]),
-          ],
+          [`/${stack}/Items`]: suppressions(
+            "AwsSolutions-DDB3",
+            "Staging data can be recreated.",
+            false,
+            5 + shift,
+          ),
         }
       : {}),
   };
@@ -402,6 +455,7 @@ paths:
  * the recorded stack traces by as much, as synthesizing after an unrelated edit would.
  */
 /** `deployFlags: false` leaves the feature-flags profile out of the domain infra's templates. */
+/** `patterns` is how `@launchway/cdk-patterns` was there at synthesis (`PatternsShape`). */
 /**
  * `traceRoot` records the stack traces as if synthesized in another checkout at that folder, as a
  * `cdk.out` that Nx restores from its cache can be.
@@ -412,6 +466,7 @@ export function createFixtureRepo(
     lineShift?: number;
     deployFlags?: boolean;
     traceRoot?: string;
+    patterns?: PatternsShape;
   } = {},
 ): GenerateInput {
   const shift = options.lineShift ?? 0;
@@ -456,7 +511,8 @@ export function createFixtureRepo(
         "domains/shop/projects/cart-api/infra",
         "shop-cart-api",
         cartTemplate,
-        (env: string) => cartMetadata(options.traceRoot ?? root, env, shift),
+        (env: string) =>
+          cartMetadata(options.traceRoot ?? root, env, shift, options.patterns ?? "workspace"),
       ],
       ["domains/shop/projects/mailer/infra", "shop-mailer", mailerTemplate, mailerMetadata],
       [

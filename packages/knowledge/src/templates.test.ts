@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { frameLocation } from "./templates.ts";
+import { declarationLocation, frameLocation } from "./templates.ts";
 
 const root = mkdtempSync(path.join(tmpdir(), "knowledge-frames-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -54,5 +54,23 @@ describe("frameLocation", () => {
       frameLocation(frame("/elsewhere/main/domains/gone/infra/src/stack.ts"), root),
     ).toBeNull();
     expect(frameLocation("    at new Promise (<anonymous>)", root)).toBeNull();
+  });
+});
+
+describe("declarationLocation", () => {
+  it("is the repository file, or an installed package's file from the package's name", () => {
+    expect(declarationLocation(`${root}/${STACK}:3`, root)).toBe(STACK);
+    expect(
+      declarationLocation(
+        `${root}/node_modules/.pnpm/@launchway+cdk-patterns@0.2.0/node_modules/@launchway/cdk-patterns/dist/api.js:12`,
+        root,
+      ),
+    ).toBe("@launchway/cdk-patterns/dist/api.js");
+    expect(declarationLocation("/elsewhere/node_modules/some-lib/index.js:1", root)).toBe(
+      "some-lib/index.js",
+    );
+    expect(
+      declarationLocation("/elsewhere/main/domains/gone/infra/src/stack.ts:1", root),
+    ).toBeNull();
   });
 });

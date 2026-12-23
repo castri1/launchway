@@ -471,24 +471,50 @@ function shortPath(constructPath: string, stackName: string): string {
   );
 }
 
+/**
+ * The entry `suppress()` of `@launchway/cdk-patterns` writes next to each acknowledgement
+ * (`SUPPRESSION_SITE_METADATA` there): `{ rule, frames }`, its call stack as absolute
+ * `file:line` locations, the caller first.
+ */
+const SUPPRESSION_SITE = "launchway:suppression-site";
+/** In CDK's trace, the line before the caller of suppress(): `at suppress (…)`, or the line that
+ * folds the frames inside `node_modules` when suppress() is the last of them:
+ * `...Validations.acknowledge, suppress in .pnpm...` or `...suppress in @launchway/cdk-patterns...`. */
+const SUPPRESS_FRAME = /\bat suppress\b|\bsuppress in [^,]+\.\.\.$/;
+
 /** Findings accepted with suppress(): CDK records them as `aws:cdk:acknowledged-rules`. */
 function readSuppressions(metadata: StackMetadata, options: ExtractOptions): SuppressionFact[] {
   const found: SuppressionFact[] = [];
   for (const [constructPath, entries] of Object.entries(metadata)) {
+    const sites = entries
+      .filter((entry) => entry.type === SUPPRESSION_SITE)
+      .map((entry) => asObject(entry.data) ?? {})
+      .map((data) => ({
+        rule: typeof data.rule === "string" ? data.rule : "",
+        frames: asArray(data.frames).filter((frame): frame is string => typeof frame === "string"),
+      }));
     for (const entry of entries) {
       if (entry.type !== "aws:cdk:acknowledged-rules") continue;
       const data = asObject(entry.data) ?? {};
       for (const [key, reason] of Object.entries(data)) {
-        const frames = (entry.trace ?? [])
-          .map((line) => frameLocation(line, options.repoRoot))
-          .filter((frame) => frame !== null);
-        // The frame after suppress() is its caller.
-        const suppressIndex = (entry.trace ?? []).findIndex((line) => /\bat suppress\b/.test(line));
-        const callerLine = suppressIndex >= 0 ? entry.trace?.[suppressIndex + 1] : undefined;
-        const declaredAt = callerLine ? frameLocation(callerLine, options.repoRoot) : null;
-        const own = frames.find((frame) => frame.startsWith(`${options.projectFolder}/`)) ?? null;
+        const rule = key.replace(/^annotation::/i, "");
+        // Each suppress() call writes one site per rule, in the order of its acknowledgements.
+        const siteIndex = sites.findIndex((site) => site.rule === rule);
+        const site = siteIndex >= 0 ? sites.splice(siteIndex, 1)[0] : undefined;
+        const { declaredAt, frames } = site
+          ? {
+              declaredAt: site.frames[0]
+                ? declarationLocation(site.frames[0], options.repoRoot)
+                : null,
+              frames: site.frames,
+            }
+          : tracedLocation(entry.trace ?? [], options);
+        const own =
+          frames
+            .map((frame) => frameLocation(frame, options.repoRoot))
+            .find((frame) => frame?.startsWith(`${options.projectFolder}/`)) ?? null;
         found.push({
-          rule: key.replace(/^annotation::/i, ""),
+          rule,
           resource: shortPath(constructPath, options.stackName),
           reason: typeof reason === "string" ? reason : JSON.stringify(reason),
           declaredAt,
@@ -498,6 +524,42 @@ function readSuppressions(metadata: StackMetadata, options: ExtractOptions): Sup
     }
   }
   return found.sort((a, b) => `${a.resource} ${a.rule}`.localeCompare(`${b.resource} ${b.rule}`));
+}
+
+/**
+ * Where a suppression is declared, from CDK's trace of the acknowledgement: for templates
+ * synthesized with a `@launchway/cdk-patterns` that recorded no call site. The frame after
+ * suppress() is its caller.
+ */
+function tracedLocation(
+  trace: readonly string[],
+  options: ExtractOptions,
+): { declaredAt: string | null; frames: readonly string[] } {
+  const suppressIndex = trace.findIndex((line) => SUPPRESS_FRAME.test(line.trim()));
+  const callerLine = suppressIndex >= 0 ? trace[suppressIndex + 1] : undefined;
+  return {
+    declaredAt: callerLine ? declarationLocation(callerLine, options.repoRoot) : null,
+    frames: trace,
+  };
+}
+
+/**
+ * A frame as the catalog shows where a suppression is declared: a file of the repository
+ * (`frameLocation()`), or a file of an installed package, from the package's name:
+ * `/…/node_modules/.pnpm/…/node_modules/@launchway/cdk-patterns/dist/api.js:12` →
+ * `@launchway/cdk-patterns/dist/api.js`. Neither depends on the machine or the package's version.
+ */
+export function declarationLocation(frame: string, repoRoot: string): string | null {
+  const inRepository = frameLocation(frame, repoRoot);
+  if (inRepository !== null) return inRepository;
+  const file = STACK_TRACE_FRAME.exec(frame.trim())?.[1];
+  if (!file) return null;
+  const parts = file.split(/[\\/]/);
+  const last = parts.lastIndexOf("node_modules");
+  if (last < 0) return null;
+  const rest = parts.slice(last + 1);
+  const nameLength = rest[0]?.startsWith("@") ? 2 : 1;
+  return rest.length > nameLength ? rest.join("/") : null;
 }
 
 /**
