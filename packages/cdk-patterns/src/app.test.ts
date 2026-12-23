@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Environment } from "@launchway/config";
 import { App, type CfnResource, Stack, Validations } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
@@ -9,7 +11,13 @@ import { Queue } from "aws-cdk-lib/aws-sqs";
 import { afterEach, describe, expect, it } from "vitest";
 import { ENVIRONMENT_VARIABLE, launchwayApp, ProjectStack } from "./app.ts";
 import { LaunchwayChecks } from "./checks.ts";
-import { listSuppressions, normalizeRuleId, suppress } from "./suppress.ts";
+import {
+  frameFileLine,
+  listSuppressions,
+  normalizeRuleId,
+  SUPPRESSION_SITE_METADATA,
+  suppress,
+} from "./suppress.ts";
 import { testApp, testEnvironments, testStack } from "./test-helpers.ts";
 
 afterEach(() => {
@@ -331,6 +339,37 @@ describe("suppress() is the only way to accept a finding", () => {
       ["C", "Annotation::AwsSolutions-SQS3", false],
       ["D/Resource", "cdk_nag:AwsSolutions-SQS3", false],
     ]);
+  });
+
+  it("records where suppress() was called, for the knowledge catalog, in the synthesized metadata", () => {
+    const app = new App();
+    const stack = new Stack(app, "Sites");
+    const queue = queueWithoutDlq(stack, "Q");
+    const callLine = Number(new Error().stack?.match(/app\.test\.ts:(\d+)/)?.[1]) + 1;
+    suppress(queue, "AwsSolutions-SQS3", REASON);
+    const entries = app
+      .synth()
+      .getStackByName("Sites")
+      .findMetadataByType(SUPPRESSION_SITE_METADATA);
+    expect(entries.map((e) => e.path)).toEqual(["/Sites/Q"]);
+    const data = entries[0]?.data as unknown as { rule: string; frames: string[] };
+    expect(data.rule).toBe("AwsSolutions-SQS3");
+    // The caller first: suppress() itself is not in the frames.
+    expect(data.frames[0]).toBe(`${fileURLToPath(import.meta.url)}:${callLine}`);
+    expect(data.frames.every((f) => path.isAbsolute(f) && /:\d+$/.test(f))).toBe(true);
+  });
+
+  it("reads a file and line from every form of stack frame", () => {
+    expect(frameFileLine("    at Object.build (file:///repo/a%20b/stack.ts:12:5)")).toBe(
+      "/repo/a b/stack.ts:12",
+    );
+    expect(frameFileLine("    at /repo/node_modules/x/dist/api.js:3:1")).toBe(
+      "/repo/node_modules/x/dist/api.js:3",
+    );
+    expect(frameFileLine("    at new Api (/repo/api.js:7)")).toBe("/repo/api.js:7");
+    expect(frameFileLine("    at Array.map (<anonymous>)")).toBeNull();
+    expect(frameFileLine("    at node:internal/modules/run_main:1:2")).toBeNull();
+    expect(frameFileLine("Error")).toBeNull();
   });
 });
 

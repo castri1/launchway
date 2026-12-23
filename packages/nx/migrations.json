@@ -1,4 +1,10 @@
 {
-  "generators": {},
+  "generators": {
+    "add-python-libraries": {
+      "version": "0.2.0",
+      "description": "Adds Launchway's Python libraries (libs/py/common and libs/py/flags) to the uv workspace, writing the ones the repository doesn't have.",
+      "implementation": "./dist/migrations/0.2.0/add-python-libraries"
+    }
+  },
   "packageJsonUpdates": {}
 }

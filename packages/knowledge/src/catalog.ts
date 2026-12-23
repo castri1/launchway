@@ -182,7 +182,11 @@ export interface SuppressionInfo {
   /** Construct path of the resource the finding is accepted on (and everything under it). */
   readonly resource: string;
   readonly reason: string;
-  /** File of the suppress() call (no line number, so unrelated edits don't change the catalog). */
+  /**
+   * File of the suppress() call (no line number, so unrelated edits don't change the catalog):
+   * repository-relative, or `<package>/<file>` when the call is in an installed package, such as
+   * a pattern's own suppression (`@launchway/cdk-patterns/dist/api.js`).
+   */
   readonly declaredAt: string | null;
   /** File in the project's own code that led to it, when suppress() is in a pattern. */
   readonly calledFrom: string | null;

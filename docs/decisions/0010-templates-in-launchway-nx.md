@@ -6,6 +6,13 @@
 > **Update.** `docs/design.md` has since been rewritten for any Launchway repository, so it is
 > bundled unchanged and the edits to it are gone too. Launchway's development history moved out
 > of it, into a document that isn't bundled.
+>
+> **Update (0.2.0).** New repositories also get Launchway's Python libraries, `libs/py/common`
+> (`launchway-common`) and `libs/py/flags` (`launchway-flags`), which are not on PyPI: without
+> them, Python code could not read feature flags as the documents describe. Their templates are
+> copies of this repository's `libs/py/`, kept equal file for file and byte for byte by
+> `templates.test.ts`, like the shared tooling; the templates' `pyproject.toml` lists them as uv
+> workspace members.
 
 ## Context
 

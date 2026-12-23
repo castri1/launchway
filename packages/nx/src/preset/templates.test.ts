@@ -2,7 +2,15 @@
 // it, they carry nothing only Launchway's repository has, and the preset's whole output for
 // fixed answers is the committed snapshot, so every change to what new repositories get shows
 // in a diff.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LaunchwayAnswers } from "@launchway/config";
@@ -41,6 +49,26 @@ const SHARED_TOOLING: readonly string[] = [
  * also deploys with Launchway (platform/): compared byte for byte when it is there.
  */
 const DEPLOYMENT_TOOLING: readonly string[] = ["platform/pipelines/scripts/install-toolchain.sh"];
+
+/**
+ * Launchway's Python libraries (launchway-common, launchway-flags): every new repository gets
+ * this repository's `libs/py/` as it is, so Python code there can read feature flags. They are
+ * not on PyPI; the templates are their copy, kept equal here.
+ */
+const PYTHON_LIBRARIES = "libs/py";
+/** What tools write next to the libraries' sources, which no repository commits. */
+const PYTHON_LEFTOVERS = /^(__pycache__|\.pytest_cache|\.ruff_cache|\.venv|.*\.egg-info|.*\.pyc)$/;
+
+/** The files under a folder of this repository, relative to the repository, without leftovers. */
+function ownFiles(folder: string): string[] {
+  const dir = path.join(ROOT, folder);
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(ROOT, path.join(entry.parentPath, entry.name)))
+    .filter((file) => !file.split(path.sep).some((part) => PYTHON_LEFTOVERS.test(part)))
+    .map((file) => file.split(path.sep).join("/"))
+    .sort();
+}
 
 /** Catalog entries and devDependencies only this repository has: Launchway's own development. */
 const DEV_ONLY: readonly string[] = ["verdaccio"];
@@ -114,6 +142,38 @@ describe("tooling new repositories share with this repository", () => {
     const tools = (text: string) => /^\[dependency-groups\]\n[\s\S]*?(?=^\[)/m.exec(text)?.[0];
     expect(tools(template("pyproject.toml"))).toBeDefined();
     expect(tools(template("pyproject.toml"))).toBe(tools(own("pyproject.toml")));
+  });
+});
+
+describe("Launchway's Python libraries in new repositories", () => {
+  const ours = ownFiles(PYTHON_LIBRARIES);
+  const theirs = [...templates.keys()].filter((file) => file.startsWith(`${PYTHON_LIBRARIES}/`));
+
+  it("are this repository's libs/py, file for file", () => {
+    expect(ours.length).toBeGreaterThan(0);
+    expect(
+      theirs,
+      `copy each file of libs/py to packages/nx/src/preset/files/libs/py/<file>.template, and remove the templates of files libs/py no longer has`,
+    ).toEqual(ours);
+  });
+
+  it.each(ours)("%s is byte for byte this repository's", (file) => {
+    expect(
+      templates.get(file),
+      `${file} differs from packages/nx/src/preset/files/${file}.template: change both together`,
+    ).toBe(own(file));
+  });
+
+  it("are members of the uv workspace, and their modules first-party, as here", () => {
+    const members = (text: string) =>
+      [...(/^members = \[([^\]]*)\]/m.exec(text)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map(
+        (m) => m[1],
+      );
+    const firstParty = (text: string) => /^known-first-party = .*$/m.exec(text)?.[0];
+    const libraries = [...new Set(ours.map((file) => file.split("/").slice(0, 3).join("/")))];
+    expect(members(template("pyproject.toml"))).toEqual(libraries);
+    expect(members(own("pyproject.toml"))).toEqual(libraries);
+    expect(firstParty(template("pyproject.toml"))).toBe(firstParty(own("pyproject.toml")));
   });
 });
 

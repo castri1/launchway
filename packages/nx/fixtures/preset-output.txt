@@ -589,7 +589,7 @@ domains/<domain>/
     app/                  TypeScript or Python
     infra/                CDK (TypeScript)
     migrations/           only if the project owns an SQL schema
-libs/ts/, libs/py/        code shared by every domain
+libs/ts/, libs/py/        code shared by every domain (libs/py: launchway-common, launchway-flags)
 sites/<site>/             one folder per site: address, login, menu, frontends
 platform/
   config/environments.ts  the only list of accounts and stages (index.ts: `config`, checked)
@@ -1886,7 +1886,1103 @@ pre-commit:
           - name: ruff-format
             run: uv run --frozen ruff format --check --force-exclude {staged_files}
 
-===== libs/py/.gitkeep =====
+===== libs/py/common/project.json =====
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "launchway-common",
+  "projectType": "library",
+  "sourceRoot": "libs/py/common/src/launchway_common",
+  "tags": ["scope:global", "type:lib"],
+  "targets": {
+    "lint": {
+      "command": "uv run --frozen ruff check {projectRoot}",
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/pyproject.toml", "{workspaceRoot}/uv.lock"]
+    },
+    "typecheck": {
+      "command": "pyright {projectRoot}",
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/pyproject.toml",
+        "{workspaceRoot}/uv.lock",
+        {
+          "externalDependencies": ["pyright"]
+        }
+      ]
+    },
+    "test": {
+      "command": "uv run --frozen pytest {projectRoot}",
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/pyproject.toml", "{workspaceRoot}/uv.lock"]
+    }
+  }
+}
+
+===== libs/py/common/pyproject.toml =====
+[project]
+name = "launchway-common"
+version = "0.0.0"
+description = "Shared Python helpers for every Launchway project."
+requires-python = ">=3.15"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
+
+===== libs/py/common/src/launchway_common/__init__.py =====
+"""Shared Python helpers for every Launchway project."""
+
+from launchway_common.naming import to_kebab_case
+
+__all__ = ["to_kebab_case"]
+
+===== libs/py/common/src/launchway_common/naming.py =====
+import re
+
+_CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])")
+_SEPARATORS = re.compile(r"[\s_-]+")
+
+
+def to_kebab_case(value: str) -> str:
+    """Turn a name such as ``OrdersApi`` or ``invoice_worker`` into ``orders-api``.
+
+    Mirrors ``toKebabCase`` in ``@launchway/common``.
+    """
+    spaced = _CAMEL_BOUNDARY.sub(r"\1-\2", value)
+    return _SEPARATORS.sub("-", spaced).strip("-").lower()
+
+===== libs/py/common/src/launchway_common/py.typed =====
+
+===== libs/py/common/tests/test_naming.py =====
+import pytest
+
+from launchway_common import to_kebab_case
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("OrdersApi", "orders-api"),
+        ("invoice_worker", "invoice-worker"),
+        ("  already-kebab  ", "already-kebab"),
+    ],
+)
+def test_to_kebab_case(value: str, expected: str) -> None:
+    assert to_kebab_case(value) == expected
+
+===== libs/py/flags/project.json =====
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "launchway-flags",
+  "projectType": "library",
+  "sourceRoot": "libs/py/flags/src/launchway_flags",
+  "tags": ["scope:global", "type:lib"],
+  "targets": {
+    "lint": {
+      "command": "uv run --frozen ruff check {projectRoot}",
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/pyproject.toml", "{workspaceRoot}/uv.lock"]
+    },
+    "typecheck": {
+      "command": "pyright {projectRoot}",
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/pyproject.toml",
+        "{workspaceRoot}/uv.lock",
+        {
+          "externalDependencies": ["pyright"]
+        }
+      ]
+    },
+    "test": {
+      "command": "uv run --frozen pytest {projectRoot}",
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/pyproject.toml", "{workspaceRoot}/uv.lock"]
+    }
+  }
+}
+
+===== libs/py/flags/pyproject.toml =====
+[project]
+name = "launchway-flags"
+version = "0.0.0"
+description = "Reads Launchway feature flags from AWS AppConfig at runtime."
+requires-python = ">=3.15"
+dependencies = [
+  "boto3>=1.45,<2",
+]
+
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
+
+===== libs/py/flags/README.md =====
+# launchway-flags
+
+Reads Launchway feature flags at runtime, in Python Lambda functions. The flags live in an AWS
+AppConfig feature-flags profile; this library reads them through the AppConfig Data API. Its
+TypeScript twin is `@launchway/flags`, and both behave the same.
+
+```python
+from launchway_flags import is_enabled
+
+if is_enabled("order-item-count"):
+    ...
+```
+
+A Python project uses it as a library of the uv workspace: add it to the project's
+`app/pyproject.toml`, then run `uv lock`. `pythonCode()` bundles it into the function with the
+project's code.
+
+```toml
+[project]
+dependencies = [
+  "launchway-flags",
+]
+
+[tool.uv.sources]
+launchway-flags = { workspace = true }
+```
+
+The function's infrastructure grants it the flags of its domain with
+`DomainFlags.fromDomain(stack, "<domain>").grantRead(fn)` (`@launchway/cdk-patterns`).
+
+The CDK pattern sets three environment variables on the function, which this library reads:
+`LAUNCHWAY_FLAGS_APPLICATION`, `LAUNCHWAY_FLAGS_ENVIRONMENT` and `LAUNCHWAY_FLAGS_PROFILE`
+(the AppConfig application, environment and configuration profile IDs).
+
+How it behaves:
+
+- The session and the flags are kept at module level, so they survive warm invocations.
+  AppConfig is called at most once per poll interval (the `NextPollIntervalInSeconds` it
+  returns); between polls the answer comes from memory.
+- A flag is on only if its value is an object whose `enabled` is exactly `true`. An unknown flag
+  is off.
+- Calls to AppConfig have short timeouts (`CLIENT_CONFIG` in `reader.py`): 1 second to connect,
+  2 seconds to read, and 2 attempts in all (`total_max_attempts`). On top of that, a refresh has
+  a budget of 2.5 seconds in total (`REFRESH_BUDGET_SECONDS`), covering every attempt, retry
+  pause and new session. The refresh runs in a worker thread that the caller waits for at most
+  that long; boto3 cannot cancel a call, so a late one finishes on its own and its answer is not
+  used. A slow AppConfig therefore delays the refreshing call by about 2.5 seconds at most, then
+  the reader falls back (last known value, then the 30-second wait), well before a Lambda
+  function or API Gateway timeout.
+- No lock is held while AppConfig is called. One thread refreshes; any other thread that asks
+  meanwhile gets the last known value (or `False`) at once, without waiting.
+- `is_enabled` never raises. On any error (AppConfig, a timeout, invalid document, a missing
+  environment variable) it logs a warning on the `launchway_flags` logger with the flag name and
+  the error type, returns the last known value (or `False`), starts a new session on the next
+  attempt and waits 30 seconds before calling AppConfig again.
+- One exception: if AppConfig refuses the token of an earlier poll (`BadRequestException`, for
+  example an expired session), the reader starts a new session at once, in the same call, if at
+  least 0.5 seconds of the budget are left, and only falls back to the last known value and the
+  30-second wait if that fails too.
+
+In tests, pass a stubbed `appconfigdata` client with `is_enabled(name, client=...)` and call
+`reset()` between tests. See `tests/test_reader.py`.
+
+===== libs/py/flags/src/launchway_flags/__init__.py =====
+"""Reads Launchway feature flags from AWS AppConfig at runtime."""
+
+from launchway_flags.reader import (
+    APPLICATION_VARIABLE,
+    ENVIRONMENT_VARIABLE,
+    PROFILE_VARIABLE,
+    is_enabled,
+    reset,
+)
+
+__all__ = [
+    "APPLICATION_VARIABLE",
+    "ENVIRONMENT_VARIABLE",
+    "PROFILE_VARIABLE",
+    "is_enabled",
+    "reset",
+]
+
+===== libs/py/flags/src/launchway_flags/py.typed =====
+
+===== libs/py/flags/src/launchway_flags/reader.py =====
+"""Reads feature flags from an AWS AppConfig feature-flags profile through the AppConfig Data API.
+
+The state lives at module level, so it survives warm Lambda invocations: AppConfig is called at
+most once per poll interval, and a failing AppConfig is retried at most every 30 seconds. Reading
+a flag never raises: on any error it logs a warning and answers with the last known value, or
+False. Short timeouts and a 2.5-second budget per refresh keep a slow AppConfig from holding up
+the request that asks, and no lock is held while AppConfig is called: one thread refreshes, the
+others answer from memory meanwhile.
+"""
+
+import json
+import logging
+import os
+import threading
+import time
+from typing import Any
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+APPLICATION_VARIABLE = "LAUNCHWAY_FLAGS_APPLICATION"
+ENVIRONMENT_VARIABLE = "LAUNCHWAY_FLAGS_ENVIRONMENT"
+PROFILE_VARIABLE = "LAUNCHWAY_FLAGS_PROFILE"
+
+# After an error, wait this long before calling AppConfig again.
+RETRY_DELAY_SECONDS = 30
+# Everything one refresh does (every attempt, retry pause and new session) fits in this time; then
+# the refresh gives up and the caller gets the last known value. An API handler's own timeout is
+# longer, so a slow AppConfig never makes the request time out.
+REFRESH_BUDGET_SECONDS = 2.5
+# A new session is not started for a refused token with less time than this left.
+_MINIMUM_CALL_SECONDS = 0.5
+# AppConfig always returns NextPollIntervalInSeconds; this is its default, used only if it doesn't.
+DEFAULT_POLL_INTERVAL_SECONDS = 60
+
+# At most 1 second to connect and 2 seconds to read, and 2 attempts in all (one retry), like the
+# TypeScript twin. boto3's defaults (60 seconds each, more attempts) would hold a request until
+# the Lambda function or API Gateway timed out when AppConfig is slow. total_max_attempts counts
+# the first attempt; botocore's max_attempts would not.
+CLIENT_CONFIG = Config(
+    connect_timeout=1,
+    read_timeout=2,
+    retries={"total_max_attempts": 2, "mode": "standard"},
+)
+
+logger = logging.getLogger("launchway_flags")
+
+# Replaced in tests to control the clock: the poll and retry schedule, and the refresh budget.
+_monotonic = time.monotonic
+_budget_clock = time.monotonic
+
+
+class RefreshBudgetExceededError(Exception):
+    """AppConfig did not answer within REFRESH_BUDGET_SECONDS."""
+
+
+class MissingEnvironmentVariableError(Exception):
+    """An environment variable the reader needs is not set."""
+
+    def __init__(self, variable: str) -> None:
+        super().__init__(variable)
+        self.variable = variable
+
+
+class _State:
+    def __init__(self) -> None:
+        self.client: Any = None
+        # NextPollConfigurationToken of the last call; None means start a new session.
+        self.token: str | None = None
+        # time.monotonic() value before which AppConfig is not called.
+        self.next_poll_at: float | None = None
+        self.flags: dict[str, bool] | None = None
+        # True while one thread calls AppConfig; the others answer from memory meanwhile.
+        self.refreshing = False
+
+
+_state = _State()
+_lock = threading.Lock()
+
+
+def is_enabled(name: str, *, client: Any = None) -> bool:
+    """Whether the feature flag `name` is on in this environment.
+
+    `client` is an `appconfigdata` boto3 client, for tests; by default one is created on first
+    use and kept. Never raises: on error it returns the last known value of the flag, or False.
+    While another thread is calling AppConfig, it answers at once with the last known value.
+    """
+    with _lock:
+        # A reset() during the call replaces _state; this call then only touches the old one.
+        state = _state
+        now = _monotonic()
+        if state.refreshing or (state.next_poll_at is not None and now < state.next_poll_at):
+            return _value(state, name)
+        state.refreshing = True
+        token = state.token
+    result = None
+    try:
+        # The network calls run without the lock: only this thread is refreshing.
+        result = _fetch_within_budget(client, state, token)
+    except Exception as error:
+        logger.warning(
+            "Feature flag %s: could not read AppConfig (%s); using the last known value",
+            name,
+            _describe(error),
+        )
+    finally:
+        with _lock:
+            _store(state, now, result)
+            answer = _value(state, name)
+    return answer
+
+
+_Result = tuple[str, float, dict[str, bool] | None]
+
+
+def _fetch_within_budget(client: Any, state: _State, token: str | None) -> _Result:
+    """Runs the refresh in a worker thread and waits for it at most REFRESH_BUDGET_SECONDS.
+
+    boto3 cannot cancel a call, so one that outlives the budget is left to finish on its own
+    (its client timeouts bound it); its result is not used.
+    """
+    outcome: list[_Result | Exception] = []
+
+    def work() -> None:
+        try:
+            appconfig = client if client is not None else _default_client(state)
+            outcome.append(_fetch(appconfig, token, _budget_clock() + REFRESH_BUDGET_SECONDS))
+        except Exception as error:
+            outcome.append(error)
+
+    worker = threading.Thread(target=work, name="launchway-flags-refresh", daemon=True)
+    worker.start()
+    worker.join(REFRESH_BUDGET_SECONDS)
+    if not outcome:
+        raise RefreshBudgetExceededError
+    if isinstance(outcome[0], Exception):
+        raise outcome[0]
+    return outcome[0]
+
+
+def _fetch(appconfig: Any, token: str | None, deadline: float) -> _Result:
+    try:
+        return _poll(appconfig, token)
+    except ClientError as error:
+        # A token from an earlier call can expire or be refused (BadRequestException): start a
+        # new session once, now, rather than answering from memory for the next 30 seconds.
+        if (
+            token is None
+            or _code(error) != "BadRequestException"
+            or deadline - _budget_clock() < _MINIMUM_CALL_SECONDS
+        ):
+            raise
+        return _poll(appconfig, None)
+
+
+def _store(state: _State, now: float, result: _Result | None) -> None:
+    """Records a refresh: its result, or (None) an error. Called with the lock held."""
+    state.refreshing = False
+    if result is None:
+        state.token = None
+        state.next_poll_at = now + RETRY_DELAY_SECONDS
+        return
+    state.token, interval, flags = result
+    state.next_poll_at = now + interval
+    if flags is not None:
+        state.flags = flags
+    elif state.flags is None:
+        # Empty means unchanged since the last call; with nothing loaded yet, no flags.
+        state.flags = {}
+
+
+def reset() -> None:
+    """Forgets the session, the flags and the client (for tests)."""
+    global _state
+    with _lock:
+        _state = _State()
+
+
+def _value(state: _State, name: str) -> bool:
+    return (state.flags or {}).get(name, False)
+
+
+def _poll(appconfig: Any, token: str | None) -> _Result:
+    """Starts a session if `token` is None, then reads the configuration.
+
+    Returns the next token, the poll interval in seconds and the flags (None when unchanged).
+    """
+    if token is None:
+        session = appconfig.start_configuration_session(
+            ApplicationIdentifier=_variable(APPLICATION_VARIABLE),
+            EnvironmentIdentifier=_variable(ENVIRONMENT_VARIABLE),
+            ConfigurationProfileIdentifier=_variable(PROFILE_VARIABLE),
+        )
+        token = session["InitialConfigurationToken"]
+    response = appconfig.get_latest_configuration(ConfigurationToken=token)
+    interval = response.get("NextPollIntervalInSeconds", DEFAULT_POLL_INTERVAL_SECONDS)
+    body: bytes = response["Configuration"].read()
+    return response["NextPollConfigurationToken"], interval, _parse(body) if body else None
+
+
+def _parse(body: bytes) -> dict[str, bool]:
+    document = json.loads(body)
+    if not isinstance(document, dict):
+        raise ValueError("the feature-flag document is not a JSON object")
+    return {
+        str(key): isinstance(value, dict) and value.get("enabled") is True
+        for key, value in document.items()
+    }
+
+
+def _default_client(state: _State) -> Any:
+    if state.client is None:
+        state.client = boto3.client("appconfigdata", config=CLIENT_CONFIG)
+    return state.client
+
+
+def _variable(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise MissingEnvironmentVariableError(name)
+    return value
+
+
+def _code(error: ClientError) -> str:
+    return error.response.get("Error", {}).get("Code", "Unknown")
+
+
+def _describe(error: Exception) -> str:
+    """The error's type and code, never its message: messages may hold tokens or identifiers."""
+    if isinstance(error, ClientError):
+        return f"ClientError {_code(error)}"
+    if isinstance(error, MissingEnvironmentVariableError):
+        return f"MissingEnvironmentVariableError {error.variable}"
+    return type(error).__name__
+
+===== libs/py/flags/tests/test_reader.py =====
+import io
+import json
+import logging
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import boto3
+import pytest
+from botocore import UNSIGNED
+from botocore.config import Config
+from botocore.exceptions import ClientError
+from botocore.response import StreamingBody
+from botocore.stub import Stubber
+
+import launchway_flags
+from launchway_flags import (
+    APPLICATION_VARIABLE,
+    ENVIRONMENT_VARIABLE,
+    PROFILE_VARIABLE,
+    is_enabled,
+    reader,
+    reset,
+)
+
+APPLICATION = "app1234"
+ENVIRONMENT = "env1234"
+PROFILE = "prof1234"
+INITIAL_TOKEN = "initial-token-secret"
+NEXT_TOKEN = "next-token-secret"
+LATER_TOKEN = "later-token-secret"
+SESSION = "StartConfigurationSession"
+LATEST = "GetLatestConfiguration"
+DOCUMENT = {
+    "order-item-count": {"enabled": True},
+    "other": {"enabled": False, "attr": 1},
+    "truthy": {"enabled": 1},
+    "string": {"enabled": "true"},
+    "not-an-object": True,
+    "list": [{"enabled": True}],
+}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture(autouse=True)
+def clean_state() -> Iterator[None]:
+    reset()
+    yield
+    reset()
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    fake = Clock()
+    monkeypatch.setattr(reader, "_monotonic", fake)
+    return fake
+
+
+@pytest.fixture
+def environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(APPLICATION_VARIABLE, APPLICATION)
+    monkeypatch.setenv(ENVIRONMENT_VARIABLE, ENVIRONMENT)
+    monkeypatch.setenv(PROFILE_VARIABLE, PROFILE)
+
+
+@pytest.fixture
+def client() -> Any:
+    # The stubber answers every call; unsigned, so no credentials are ever looked up.
+    return boto3.client(
+        "appconfigdata", region_name="us-east-1", config=Config(signature_version=UNSIGNED)
+    )
+
+
+@pytest.fixture
+def stubber(client: Any) -> Iterator[Stubber]:
+    with Stubber(client) as stub:
+        yield stub
+        stub.assert_no_pending_responses()
+
+
+@pytest.fixture
+def calls(client: Any) -> list[str]:
+    # Every operation called on the client, in order, including one the stubber has no answer
+    # for: is_enabled swallows the stubber's error, so the stubber alone can't prove "no call".
+    made: list[str] = []
+
+    def record(model: Any, **_: Any) -> None:
+        made.append(model.name)
+
+    client.meta.events.register("provide-client-params.appconfigdata", record)
+    return made
+
+
+def expect_session(stubber: Stubber, token: str = INITIAL_TOKEN) -> None:
+    stubber.add_response(
+        "start_configuration_session",
+        {"InitialConfigurationToken": token},
+        {
+            "ApplicationIdentifier": APPLICATION,
+            "EnvironmentIdentifier": ENVIRONMENT,
+            "ConfigurationProfileIdentifier": PROFILE,
+        },
+    )
+
+
+def expect_latest(
+    stubber: Stubber,
+    body: bytes,
+    token: str = INITIAL_TOKEN,
+    next_token: str = NEXT_TOKEN,
+    interval: int = 45,
+) -> None:
+    stubber.add_response(
+        "get_latest_configuration",
+        {
+            "NextPollConfigurationToken": next_token,
+            "NextPollIntervalInSeconds": interval,
+            "ContentType": "application/json",
+            "Configuration": StreamingBody(io.BytesIO(body), len(body)),
+        },
+        {"ConfigurationToken": token},
+    )
+
+
+def document(flags: dict[str, object]) -> bytes:
+    return json.dumps(flags).encode()
+
+
+def expect_error(stubber: Stubber, operation: str, code: str = "BadRequestException") -> None:
+    stubber.add_client_error(operation, service_error_code=code, http_status_code=400)
+
+
+def assert_nothing_secret_logged(caplog: pytest.LogCaptureFixture, *secrets: str) -> None:
+    text = caplog.text
+    for secret in (
+        INITIAL_TOKEN,
+        NEXT_TOKEN,
+        LATER_TOKEN,
+        APPLICATION,
+        ENVIRONMENT,
+        PROFILE,
+        *secrets,
+    ):
+        assert secret not in text
+
+
+def test_exports_the_public_api() -> None:
+    assert launchway_flags.APPLICATION_VARIABLE == "LAUNCHWAY_FLAGS_APPLICATION"
+    assert launchway_flags.ENVIRONMENT_VARIABLE == "LAUNCHWAY_FLAGS_ENVIRONMENT"
+    assert launchway_flags.PROFILE_VARIABLE == "LAUNCHWAY_FLAGS_PROFILE"
+
+
+@pytest.mark.usefixtures("environment", "clock")
+def test_first_call_starts_a_session_and_reads_the_flags(client: Any, stubber: Stubber) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document(DOCUMENT))
+    assert is_enabled("order-item-count", client=client) is True
+
+
+@pytest.mark.usefixtures("environment", "clock")
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("order-item-count", True),
+        ("other", False),
+        ("truthy", False),
+        ("string", False),
+        ("not-an-object", False),
+        ("list", False),
+        ("unknown", False),
+    ],
+)
+def test_a_flag_is_on_only_if_enabled_is_exactly_true(
+    client: Any, stubber: Stubber, name: str, expected: bool
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document(DOCUMENT))
+    assert is_enabled(name, client=client) is expected
+
+
+@pytest.mark.usefixtures("environment")
+def test_answers_from_memory_within_the_poll_interval(
+    client: Any, stubber: Stubber, clock: Clock, calls: list[str]
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document(DOCUMENT), interval=45)
+    assert is_enabled("order-item-count", client=client) is True
+    clock.now += 44.9
+    assert is_enabled("order-item-count", client=client) is True
+    assert is_enabled("other", client=client) is False
+    assert calls == [SESSION, LATEST]
+
+
+@pytest.mark.usefixtures("environment")
+def test_after_the_interval_polls_with_the_next_token_and_no_new_session(
+    client: Any, stubber: Stubber, clock: Clock, calls: list[str]
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}), interval=45)
+    expect_latest(
+        stubber,
+        document({"a": {"enabled": False}, "b": {"enabled": True}}),
+        token=NEXT_TOKEN,
+        next_token=LATER_TOKEN,
+    )
+    assert is_enabled("a", client=client) is True
+    clock.now += 45
+    assert is_enabled("a", client=client) is False
+    assert is_enabled("b", client=client) is True
+    assert calls == [SESSION, LATEST, LATEST]
+
+
+@pytest.mark.usefixtures("environment")
+def test_an_empty_configuration_keeps_the_previous_flags(
+    client: Any, stubber: Stubber, clock: Clock
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}), interval=45)
+    expect_latest(stubber, b"", token=NEXT_TOKEN, next_token=LATER_TOKEN, interval=45)
+    expect_latest(stubber, document({"a": {"enabled": False}}), token=LATER_TOKEN)
+    assert is_enabled("a", client=client) is True
+    clock.now += 45
+    assert is_enabled("a", client=client) is True
+    clock.now += 45
+    assert is_enabled("a", client=client) is False
+
+
+@pytest.mark.usefixtures("environment", "clock")
+def test_an_empty_first_configuration_means_no_flags(
+    client: Any, stubber: Stubber, calls: list[str]
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, b"")
+    assert is_enabled("a", client=client) is False
+    # Within the interval: answered from memory, no call.
+    assert is_enabled("b", client=client) is False
+    assert calls == [SESSION, LATEST]
+
+
+@pytest.mark.usefixtures("environment", "clock")
+def test_an_error_with_no_flags_returns_false_and_logs_a_warning(
+    client: Any, stubber: Stubber, caplog: pytest.LogCaptureFixture
+) -> None:
+    body = document({"a": {"enabled": True, "secret-attribute": "body-value"}})
+    expect_session(stubber)
+    stubber.add_client_error(
+        "get_latest_configuration",
+        service_error_code="ResourceNotFoundException",
+        service_message=f"token {INITIAL_TOKEN} body {body.decode()}",
+        http_status_code=404,
+    )
+    with caplog.at_level(logging.WARNING, logger="launchway_flags"):
+        assert is_enabled("a", client=client) is False
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.name == "launchway_flags"
+    assert record.getMessage() == (
+        "Feature flag a: could not read AppConfig (ClientError ResourceNotFoundException); "
+        "using the last known value"
+    )
+    assert_nothing_secret_logged(caplog, "body-value", "secret-attribute")
+
+
+@pytest.mark.usefixtures("environment")
+def test_an_error_after_a_load_returns_the_last_known_value(
+    client: Any, stubber: Stubber, clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}), interval=45)
+    expect_error(stubber, "get_latest_configuration", "ThrottlingException")
+    assert is_enabled("a", client=client) is True
+    clock.now += 45
+    with caplog.at_level(logging.WARNING, logger="launchway_flags"):
+        assert is_enabled("a", client=client) is True
+        assert is_enabled("unknown", client=client) is False
+    assert "ClientError ThrottlingException" in caplog.text
+    assert_nothing_secret_logged(caplog)
+
+
+@pytest.mark.usefixtures("environment")
+def test_after_an_error_waits_30_seconds_then_starts_a_new_session(
+    client: Any, stubber: Stubber, clock: Clock, calls: list[str]
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}), interval=45)
+    # Any error but a refused token (BadRequestException) waits 30 seconds.
+    expect_error(stubber, "get_latest_configuration", "InternalServerException")
+    assert is_enabled("a", client=client) is True
+    clock.now += 45
+    assert is_enabled("a", client=client) is True  # the error: last known value
+    assert calls == [SESSION, LATEST, LATEST]
+    clock.now += 29.9
+    assert is_enabled("a", client=client) is True  # during the retry delay: no call
+    assert calls == [SESSION, LATEST, LATEST]
+    clock.now += 0.1
+    expect_session(stubber, token="second-session-token")
+    expect_latest(stubber, document({"a": {"enabled": False}}), token="second-session-token")
+    assert is_enabled("a", client=client) is False
+    assert calls == [SESSION, LATEST, LATEST, SESSION, LATEST]
+
+
+@pytest.mark.usefixtures("environment")
+def test_with_no_flags_returns_false_without_calls_during_the_retry_delay(
+    client: Any, stubber: Stubber, clock: Clock, calls: list[str]
+) -> None:
+    expect_error(stubber, "start_configuration_session", "ResourceNotFoundException")
+    assert is_enabled("a", client=client) is False
+    clock.now += 29
+    assert is_enabled("a", client=client) is False
+    assert calls == [SESSION]
+    clock.now += 1
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}))
+    assert is_enabled("a", client=client) is True
+    assert calls == [SESSION, SESSION, LATEST]
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("missing", [APPLICATION_VARIABLE, ENVIRONMENT_VARIABLE, PROFILE_VARIABLE])
+def test_a_missing_environment_variable_returns_false_with_a_warning(
+    client: Any,
+    stubber: Stubber,
+    calls: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    missing: str,
+) -> None:
+    monkeypatch.setenv(APPLICATION_VARIABLE, APPLICATION)
+    monkeypatch.setenv(ENVIRONMENT_VARIABLE, ENVIRONMENT)
+    monkeypatch.setenv(PROFILE_VARIABLE, PROFILE)
+    monkeypatch.delenv(missing)
+    with caplog.at_level(logging.WARNING, logger="launchway_flags"):
+        assert is_enabled("a", client=client) is False
+    assert f"MissingEnvironmentVariableError {missing}" in caplog.text
+    assert_nothing_secret_logged(caplog)
+    assert calls == []
+
+
+@pytest.mark.usefixtures("environment")
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [(b"not json", "JSONDecodeError"), (b"[1, 2]", "ValueError"), (b"true", "ValueError")],
+    ids=["invalid-json", "array", "boolean"],
+)
+def test_a_body_that_is_not_a_json_object_is_handled_like_an_error(
+    client: Any,
+    stubber: Stubber,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[str],
+    body: bytes,
+    error: str,
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}), interval=45)
+    expect_latest(stubber, body, token=NEXT_TOKEN, next_token=LATER_TOKEN)
+    assert is_enabled("a", client=client) is True
+    clock.now += 45
+    with caplog.at_level(logging.WARNING, logger="launchway_flags"):
+        assert is_enabled("a", client=client) is True
+    assert error in caplog.text
+    assert_nothing_secret_logged(caplog, body.decode())
+    # The token was discarded: once the delay has passed, a new session starts.
+    clock.now += 30
+    expect_session(stubber, token="second-session-token")
+    expect_latest(stubber, document({"a": {"enabled": False}}), token="second-session-token")
+    assert is_enabled("a", client=client) is False
+    assert calls == [SESSION, LATEST, LATEST, SESSION, LATEST]
+
+
+@pytest.mark.usefixtures("environment", "clock")
+def test_creates_one_default_client_lazily_and_keeps_it(
+    client: Any, stubber: Stubber, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created: list[str] = []
+
+    def fake_client(service: str, *, config: Config) -> Any:
+        assert config is reader.CLIENT_CONFIG
+        created.append(service)
+        return client
+
+    monkeypatch.setattr(boto3, "client", fake_client)
+    assert created == []
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}), interval=0)
+    expect_latest(stubber, document({"a": {"enabled": False}}), token=NEXT_TOKEN)
+    assert is_enabled("a") is True
+    assert is_enabled("a") is False
+    assert created == ["appconfigdata"]
+
+
+def test_the_default_client_has_short_timeouts_and_two_attempts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A fresh default session that reads no file on this machine and makes no network call:
+    # creating a client resolves credentials, which would otherwise try the EC2 metadata address.
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "placeholder")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "placeholder")
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "credentials"))
+    config = reader._default_client(reader._State()).meta.config  # pyright: ignore[reportPrivateUsage]
+    assert config.connect_timeout == 1
+    assert config.read_timeout == 2
+    assert config.retries == {"total_max_attempts": 2, "mode": "standard"}
+
+
+@pytest.mark.usefixtures("environment")
+def test_a_refused_token_starts_a_new_session_at_once(
+    client: Any,
+    stubber: Stubber,
+    clock: Clock,
+    calls: list[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}), interval=45)
+    expect_error(stubber, "get_latest_configuration", "BadRequestException")
+    expect_session(stubber, token="second-session-token")
+    expect_latest(
+        stubber,
+        document({"a": {"enabled": False}}),
+        token="second-session-token",
+        next_token=LATER_TOKEN,
+        interval=45,
+    )
+    expect_latest(stubber, document({"a": {"enabled": True}}), token=LATER_TOKEN)
+    assert is_enabled("a", client=client) is True
+    clock.now += 45
+    with caplog.at_level(logging.WARNING, logger="launchway_flags"):
+        # Fresh, not the remembered value, and no warning: the new session answered.
+        assert is_enabled("a", client=client) is False
+    assert caplog.records == []
+    assert calls == [SESSION, LATEST, LATEST, SESSION, LATEST]
+    # The new session's token is used next, with no 30-second retry delay in between.
+    clock.now += 45
+    assert is_enabled("a", client=client) is True
+    assert calls == [SESSION, LATEST, LATEST, SESSION, LATEST, LATEST]
+
+
+@pytest.mark.usefixtures("environment")
+def test_a_refused_token_starts_only_one_new_session_then_waits(
+    client: Any,
+    stubber: Stubber,
+    clock: Clock,
+    calls: list[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    expect_session(stubber)
+    expect_latest(stubber, document({"a": {"enabled": True}}), interval=45)
+    expect_error(stubber, "get_latest_configuration", "BadRequestException")
+    expect_session(stubber, token="second-session-token")
+    expect_error(stubber, "get_latest_configuration", "BadRequestException")
+    assert is_enabled("a", client=client) is True
+    clock.now += 45
+    with caplog.at_level(logging.WARNING, logger="launchway_flags"):
+        assert is_enabled("a", client=client) is True
+    assert "ClientError BadRequestException" in caplog.text
+    assert calls == [SESSION, LATEST, LATEST, SESSION, LATEST]
+    clock.now += 29.9
+    assert is_enabled("a", client=client) is True
+    assert len(calls) == 5
+
+
+@pytest.mark.usefixtures("environment", "clock")
+def test_a_refused_token_from_a_new_session_is_not_retried(
+    client: Any, stubber: Stubber, calls: list[str]
+) -> None:
+    expect_session(stubber)
+    expect_error(stubber, "get_latest_configuration", "BadRequestException")
+    assert is_enabled("a", client=client) is False
+    assert calls == [SESSION, LATEST]
+
+
+class SlowClient:
+    """An appconfigdata client whose reads wait until `release` is set."""
+
+    def __init__(self, flags: dict[str, object]) -> None:
+        self.body = document(flags)
+        self.release = threading.Event()
+        self.reading = threading.Event()
+        self.reads = 0
+
+    def start_configuration_session(self, **_: str) -> dict[str, str]:
+        return {"InitialConfigurationToken": INITIAL_TOKEN}
+
+    def get_latest_configuration(self, **_: str) -> dict[str, Any]:
+        self.reads += 1
+        self.reading.set()
+        assert self.release.wait(timeout=10)
+        return {
+            "NextPollConfigurationToken": NEXT_TOKEN,
+            "NextPollIntervalInSeconds": 45,
+            "Configuration": StreamingBody(io.BytesIO(self.body), len(self.body)),
+        }
+
+
+@pytest.mark.usefixtures("environment", "clock")
+@pytest.mark.parametrize("loaded", [True, False], ids=["last-known", "nothing-loaded"])
+def test_a_slow_refresh_does_not_hold_up_other_threads(loaded: bool, clock: Clock) -> None:
+    slow = SlowClient({"a": {"enabled": False}})
+    if loaded:
+        fast = SlowClient({"a": {"enabled": True}})
+        fast.release.set()
+        assert is_enabled("a", client=fast) is True
+        clock.now += 45
+    answers: list[bool] = []
+    refresher = threading.Thread(target=lambda: answers.append(is_enabled("a", client=slow)))
+    refresher.start()
+    try:
+        assert slow.reading.wait(timeout=5)
+        started = time.monotonic()
+        # The last known value (or False), at once and without a second call to AppConfig.
+        assert is_enabled("a", client=slow) is loaded
+        assert time.monotonic() - started < 0.5
+        assert slow.reads == 1
+    finally:
+        slow.release.set()
+        refresher.join(timeout=5)
+    assert answers == [False]
+    assert is_enabled("a", client=slow) is False
+    assert slow.reads == 1
+
+
+@pytest.mark.usefixtures("environment", "clock")
+def test_a_server_that_never_answers_costs_at_most_the_refresh_budget(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A local server that accepts connections and never answers: no AWS call.
+    connections: list[socket.socket] = []
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(0.2)
+    stop = threading.Event()
+
+    def accept() -> None:
+        while not stop.is_set():
+            try:
+                connections.append(listener.accept()[0])
+            except TimeoutError:
+                continue
+
+    acceptor = threading.Thread(target=accept)
+    acceptor.start()
+    slow = boto3.client(
+        "appconfigdata",
+        region_name="us-east-1",
+        endpoint_url=f"http://127.0.0.1:{listener.getsockname()[1]}",
+        config=Config(signature_version=UNSIGNED).merge(reader.CLIENT_CONFIG),
+    )
+    try:
+        started = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="launchway_flags"):
+            assert is_enabled("a", client=slow) is False
+        seconds = time.monotonic() - started
+    finally:
+        stop.set()
+        acceptor.join()
+        for connection in connections:
+            connection.close()
+        listener.close()
+    # The first attempt times out after 2 seconds; the budget ends the retry.
+    assert 1 <= len(connections) <= 2
+    assert 2.4 <= seconds < 3
+    assert "(RefreshBudgetExceededError)" in caplog.text
+
+
+@pytest.mark.usefixtures("environment")
+def test_a_refresh_that_outlives_the_budget_falls_back_and_waits_30_seconds(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reader, "REFRESH_BUDGET_SECONDS", 0.2)
+    fast = SlowClient({"a": {"enabled": True}})
+    fast.release.set()
+    assert is_enabled("a", client=fast) is True
+    clock.now += 45
+    hanging = SlowClient({"a": {"enabled": False}})  # not released until the end
+    try:
+        started = time.monotonic()
+        assert is_enabled("a", client=hanging) is True
+        assert time.monotonic() - started < 1
+        clock.now += 29.9
+        assert is_enabled("a", client=hanging) is True
+        assert hanging.reads == 1
+    finally:
+        hanging.release.set()
+
+
+class RefusingClient:
+    """Answers the first read, then refuses the next token after using 2.1 s of the budget."""
+
+    def __init__(self, budget_clock: Clock) -> None:
+        self.budget_clock = budget_clock
+        self.calls: list[str] = []
+
+    def start_configuration_session(self, **_: str) -> dict[str, str]:
+        self.calls.append(SESSION)
+        return {"InitialConfigurationToken": INITIAL_TOKEN}
+
+    def get_latest_configuration(self, *, ConfigurationToken: str) -> dict[str, Any]:
+        self.calls.append(LATEST)
+        if ConfigurationToken == INITIAL_TOKEN:
+            body = document({"a": {"enabled": True}})
+            return {
+                "NextPollConfigurationToken": NEXT_TOKEN,
+                "NextPollIntervalInSeconds": 45,
+                "Configuration": StreamingBody(io.BytesIO(body), len(body)),
+            }
+        self.budget_clock.now += 2.1
+        raise ClientError(
+            {"Error": {"Code": "BadRequestException", "Message": "expired"}},
+            "GetLatestConfiguration",
+        )
+
+
+@pytest.mark.usefixtures("environment")
+def test_a_refused_token_starts_no_new_session_with_under_half_a_second_left(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    budget_clock = Clock()
+    monkeypatch.setattr(reader, "_budget_clock", budget_clock)
+    refusing = RefusingClient(budget_clock)
+    assert is_enabled("a", client=refusing) is True
+    clock.now += 45
+    with caplog.at_level(logging.WARNING, logger="launchway_flags"):
+        assert is_enabled("a", client=refusing) is True
+    assert "ClientError BadRequestException" in caplog.text
+    assert refusing.calls == [SESSION, LATEST, LATEST]
 
 ===== libs/ts/.gitkeep =====
 
@@ -2847,7 +3943,10 @@ exclude-newer = "3 days"
 
 [tool.uv.workspace]
 # Listed one by one: uv rejects a glob that matches a folder without pyproject.toml.
-members = []
+members = [
+  "libs/py/common",
+  "libs/py/flags",
+]
 
 [dependency-groups]
 dev = [
@@ -2875,7 +3974,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = []
+known-first-party = ["launchway_*"]
 
 [tool.pyright]
 pythonVersion = "3.15"
