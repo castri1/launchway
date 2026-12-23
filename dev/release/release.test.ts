@@ -17,6 +17,7 @@ describe("parseTrustList", () => {
   test("reads nothing when there is no trusted publisher", () => {
     assert.deepEqual(parseTrustList(""), []);
     assert.deepEqual(parseTrustList("\n\n"), []);
+    assert.deepEqual(parseTrustList("No trust configurations found"), []);
   });
 
   test("reads the objects npm prints one after another", () => {
@@ -27,14 +28,13 @@ describe("parseTrustList", () => {
     assert.equal(configs[1]?.file, 'a {weird} "name".yml');
   });
 
-  test("refuses anything else", () => {
-    for (const text of [
-      "No trust configurations found",
-      "{",
-      "}",
-      '{"a": 1} trailing',
-      '{"a": "1}',
-    ]) {
+  test("ignores what a terminal adds around them, and npm's login block", () => {
+    const text = `\u001b[1mnpm\u001b[22m notice tokens are "restricted"\r\n\u280b\u001b[1G\u001b[0KPress ENTER to open in the browser...\r\n{\r\n  "title": "Authenticate your account at",\r\n  "url": "https://www.npmjs.com/auth/cli/x"\r\n}\r\n{\r\n  "type": "github",\r\n  "repository": "${REPO}"\r\n}\r\n`;
+    assert.deepEqual(parseTrustList(text), [{ type: "github", repository: REPO }]);
+  });
+
+  test("refuses broken output", () => {
+    for (const text of ["{", "}", '{"a": "1}', '{"a": }']) {
       assert.throws(() => parseTrustList(text), /Unexpected output/, text);
     }
   });

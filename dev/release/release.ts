@@ -17,6 +17,8 @@
  * environment's run is approved.
  */
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { CheckFailure, launchwayRepository } from "../private-values.ts";
@@ -62,34 +64,50 @@ export interface TrustConfig {
 }
 
 /**
- * Reads `npm trust list --json`: one JSON object per trusted publisher, one after another (not an
- * array), and nothing at all when there is none.
+ * Reads what `npm trust list --json` printed in a terminal: one JSON object per trusted publisher,
+ * one after another (not an array), or none. Terminal noise around them (colours, spinners,
+ * notices, npm's login prompt and its `{ "title", "url" }` block) is ignored; only objects with a
+ * `type` are trusted publishers.
  */
 export function parseTrustList(text: string): TrustConfig[] {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences from a terminal.
+  const clean = text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r/g, "");
   const configs: TrustConfig[] = [];
   let depth = 0;
   let start = -1;
   let inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (inString) {
+  for (let i = 0; i < clean.length; i++) {
+    const char = clean[i];
+    if (depth === 0) {
+      if (char === "{") {
+        start = i;
+        depth = 1;
+      } else if (char === "}") {
+        throw new ReleaseError(`Unexpected output from npm trust list:\n${clean}`);
+      }
+    } else if (inString) {
       if (char === "\\") i++;
       else if (char === '"') inString = false;
     } else if (char === '"') {
       inString = true;
     } else if (char === "{") {
-      if (depth === 0) start = i;
       depth++;
     } else if (char === "}") {
       depth--;
-      if (depth === 0) configs.push(JSON.parse(text.slice(start, i + 1)) as TrustConfig);
-      if (depth < 0) throw new ReleaseError(`Unexpected output from npm trust list:\n${text}`);
-    } else if (depth === 0 && char !== undefined && char.trim() !== "") {
-      throw new ReleaseError(`Unexpected output from npm trust list:\n${text}`);
+      if (depth === 0) {
+        let value: unknown;
+        try {
+          value = JSON.parse(clean.slice(start, i + 1));
+        } catch {
+          throw new ReleaseError(`Unexpected output from npm trust list:\n${clean}`);
+        }
+        if (typeof value === "object" && value !== null && "type" in value) {
+          configs.push(value as TrustConfig);
+        }
+      }
     }
   }
-  if (depth !== 0 || inString)
-    throw new ReleaseError(`Unexpected output from npm trust list:\n${text}`);
+  if (depth !== 0) throw new ReleaseError(`Unexpected output from npm trust list:\n${clean}`);
   return configs;
 }
 
@@ -278,12 +296,34 @@ function scopePackagesOf(names: readonly string[]): Set<string> {
   return found;
 }
 
-function trustedPublishers(name: string): TrustConfig[] {
-  const listed = capture("npm", ["trust", "list", name, "--json"]);
-  if (listed.status !== 0) {
-    throw new ReleaseError(`\`npm trust list ${name}\` failed:\n${listed.stderr.trim()}`);
+/**
+ * Runs `npm <args>` in a pseudo-terminal (`script`) and returns what it printed. npm shows its
+ * login step (2FA) only when stdin and stdout are a terminal, so a pipe would make it fail instead;
+ * `script` keeps the terminal, shows everything to the person, and keeps a copy in a file.
+ */
+export function npmInTerminal(args: readonly string[]): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "launchway-npm-"));
+  const file = path.join(dir, "output");
+  try {
+    const quoted = ["npm", ...args].map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ");
+    const scriptArgs =
+      process.platform === "linux"
+        ? ["--quiet", "--return", "--command", quoted, file]
+        : ["-q", file, "npm", ...args];
+    const result = spawnSync("script", scriptArgs, { cwd: ROOT, stdio: "inherit" });
+    if (result.status !== 0) {
+      throw new ReleaseError(
+        `\`npm ${args.join(" ")}\` failed (exit ${result.status ?? "error"}).`,
+      );
+    }
+    return readFileSync(file, "utf8");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  return parseTrustList(listed.stdout);
+}
+
+function trustedPublishers(name: string): TrustConfig[] {
+  return parseTrustList(npmInTerminal(["trust", "list", name, "--json"]));
 }
 
 async function setup(): Promise<void> {
@@ -314,7 +354,7 @@ async function setup(): Promise<void> {
   }
 
   console.log(
-    `Reading the trusted publishers of ${names.length} packages (npm may ask for a one-time password)…`,
+    `Reading the trusted publishers of ${names.length} packages. If npm asks you to log in, press ENTER and approve in the browser.`,
   );
   const toAdd: string[] = [];
   for (const name of names) {
