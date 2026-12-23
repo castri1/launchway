@@ -7,7 +7,7 @@
  */
 import type { Readable, Writable } from "node:stream";
 import { styleText } from "node:util";
-import { confirm, isCancel, S_BAR, select, text } from "@clack/prompts";
+import { confirm, isCancel, multiselect, S_BAR, select, text } from "@clack/prompts";
 import { columnsOf, wrapWords } from "./ui.ts";
 
 export interface Option<T> {
@@ -34,6 +34,12 @@ export interface Prompt {
   confirm(message: string, defaultYes: boolean): Promise<boolean>;
   /** One of `options`; the highlight starts at `initial` when given. */
   select<T>(message: string, options: readonly Option<T>[], initial?: T): Promise<T>;
+  /** Any of `options`, none included: Space toggles one, Enter answers; `initial` start checked. */
+  multiselect<T>(
+    message: string,
+    options: readonly Option<T>[],
+    initial?: readonly T[],
+  ): Promise<T[]>;
 }
 
 /** The person stopped the questions (Ctrl+C or Escape). */
@@ -110,6 +116,23 @@ export function clackPrompt(input: Readable, output: Writable): Prompt {
           message: lines(message, false, output),
           options: choices,
           ...(initial === undefined ? {} : { initialValue: initial }),
+        }),
+      );
+    },
+    async multiselect<T>(message: string, options: readonly Option<T>[], initial?: readonly T[]) {
+      // As in select; clack's conditional option type can't be narrowed for a generic T.
+      const choices = options.map((option) => ({
+        value: option.value,
+        label: option.label,
+        ...(option.hint === undefined ? {} : { hint: option.hint }),
+      })) as unknown as Parameters<typeof multiselect<T>>[0]["options"];
+      return answered<T[]>(
+        await multiselect<T>({
+          ...streams,
+          message: lines(message, false, output),
+          options: choices,
+          required: false,
+          ...(initial === undefined ? {} : { initialValues: initial }),
         }),
       );
     },

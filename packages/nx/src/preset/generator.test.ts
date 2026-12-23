@@ -1,7 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { configFromAnswers, type LaunchwayAnswers } from "@launchway/config";
+import {
+  configFromAnswers,
+  type EnvironmentConfig,
+  isProduction,
+  type LaunchwayAnswers,
+  needsApproval,
+} from "@launchway/config";
 import type { Tree } from "@nx/devkit";
 import { createTree } from "@nx/devkit/testing";
 import { afterAll, describe, expect, it } from "vitest";
@@ -338,7 +344,7 @@ describe("the preset, with two environments", async () => {
 describe("the preset, with four environments and every account ID", async () => {
   const tree = await run(FOUR);
 
-  it("numbers the address ranges and puts the approval before the last environment", async () => {
+  it("numbers the address ranges and makes the last environment production, with an approval", async () => {
     const values = await evaluate(read(tree, "platform/config/environments.ts"));
     expect(values.environments).toEqual(configFromAnswers(FOUR).environments);
     expect(values.devops).toEqual(configFromAnswers(FOUR).devops);
@@ -364,6 +370,56 @@ describe("the preset, with four environments and every account ID", async () => 
   it("lists the environments in order in the README", () => {
     expect(read(tree, "README.md")).toContain("`dev` → `qa` → `staging` → `prod`");
     expect(read(tree, "README.md")).not.toContain("Fill in the account IDs");
+  });
+});
+
+describe("the preset, with production and chosen approvals", async () => {
+  /** dev → qa → staging → sandbox → prod, with an approval before staging too. */
+  const CHOSEN: LaunchwayAnswers = {
+    ...FOUR,
+    name: "chosen-approvals",
+    environments: ["dev", "qa", "staging", "sandbox", "prod"].map((name, i) => ({
+      name,
+      account: `20000000000${i}`,
+      alertEmail: `aws-${name}@example.net`,
+      ...(name === "staging" ? { approvalBefore: true } : {}),
+    })),
+  };
+  const tree = await run(CHOSEN);
+
+  it("renders production, and evaluates to exactly the config of the answers", async () => {
+    const values = await evaluate(read(tree, "platform/config/environments.ts"));
+    const config = configFromAnswers(CHOSEN);
+    expect(values.environments).toEqual(config.environments);
+    const environments = values.environments as EnvironmentConfig[];
+    expect(
+      environments.map((e) => [
+        e.name,
+        isProduction(e, environments),
+        needsApproval(e, environments),
+      ]),
+    ).toEqual([
+      ["dev", false, false],
+      ["qa", false, false],
+      ["staging", false, true],
+      ["sandbox", false, false],
+      ["prod", true, true],
+    ]);
+    const source = read(tree, "platform/config/environments.ts");
+    expect(source.match(/production: true/g)).toHaveLength(1);
+    expect(source.match(/approvalBefore: true/g)).toHaveLength(2);
+    // Production keeps its approval even if production: true were removed.
+    const prod = environments.find((e) => e.name === "prod");
+    expect(prod?.approvalBefore).toBe(true);
+    const withoutProduction = environments.map(({ production: _, ...e }) => e);
+    expect(needsApproval(prod as EnvironmentConfig, withoutProduction)).toBe(true);
+  });
+
+  it("pins production and the approvals in environments.test.ts", () => {
+    const test = read(tree, "platform/config/environments.test.ts");
+    expect(test).toContain(
+      '["dev", false, false],\n      ["qa", false, false],\n      ["staging", false, true],\n      ["sandbox", false, false],\n      ["prod", true, true],',
+    );
   });
 });
 

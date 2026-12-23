@@ -7,7 +7,9 @@
 import {
   deployableEnvironments,
   isPlaceholderAccountId,
+  isProduction,
   type LaunchwayConfig,
+  needsApproval,
   type SecuritySwitches,
 } from "@launchway/config";
 
@@ -99,7 +101,12 @@ export function renderEnvironments(config: LaunchwayConfig): string {
     "",
     `const allOff: SecuritySwitches = ${security(environments[0]?.security ?? devops.security, "")};`,
     "",
-    "/** The environments in deployment order. A change reaches them one after another. */",
+    "/**",
+    " * The environments in deployment order. A change reaches them one after another. `production`",
+    " * marks the environments that serve real users: they always get an approval before they deploy,",
+    " * and their resources get deletion protection and backups. `approvalBefore` adds an approval",
+    " * before any other environment.",
+    " */",
     "export const environments: readonly EnvironmentConfig[] = [",
   ];
   const offJson = JSON.stringify(environments[0]?.security);
@@ -115,6 +122,7 @@ export function renderEnvironments(config: LaunchwayConfig): string {
       `    nat: ${str(env.nat)},`,
       `    security: ${JSON.stringify(env.security) === offJson ? "allOff" : security(env.security, "    ")},`,
       `    projectApis: { attachWaf: ${env.projectApis?.attachWaf ?? false}, mapToDomain: ${env.projectApis?.mapToDomain ?? false} },`,
+      ...(env.production === true ? ["    production: true,"] : []),
       ...(env.approvalBefore === true ? ["    approvalBefore: true,"] : []),
       `    budget: { monthlyUsd: ${env.budget.monthlyUsd}, email: ${email} },`,
       `    alertEmail: ${email},`,
@@ -134,7 +142,10 @@ export function renderEnvironments(config: LaunchwayConfig): string {
 export function renderEnvironmentsTest(config: LaunchwayConfig): string {
   const { devops, environments } = config;
   const names = environments.map((env) => env.name);
-  const last = names.at(-1) as string;
+  const roles = environments.map(
+    (env) =>
+      `      [${str(env.name)}, ${isProduction(env, environments)}, ${needsApproval(env, environments)}],`,
+  );
   const deployable = deployableEnvironments(environments).map((env) => env.name);
   const rows = (pairs: [string, string][]) =>
     pairs.map(([a, b]) => `      [${str(a)}, ${str(b)}],`).join("\n");
@@ -145,7 +156,6 @@ import {
   deployableEnvironments,
   devops,
   environments,
-  getEnvironment,
   isPlaceholderAccountId,
   isProduction,
   needsApproval,
@@ -194,10 +204,16 @@ ${rows(environments.map((env) => [env.name, env.cidr]))}
     }
   });
 
-  it("treat the last environment as production, with an approval before it", () => {
-    const last = getEnvironment(environments, ${str(last)});
-    expect(isProduction(last, environments)).toBe(true);
-    expect(needsApproval(last, environments)).toBe(true);
+  // Production always needs an approval before it deploys; approvalBefore adds one elsewhere.
+  it("mark production, and the environments that need an approval before they deploy", () => {
+    const marks = environments.map((e) => [
+      e.name,
+      isProduction(e, environments),
+      needsApproval(e, environments),
+    ]);
+    expect(marks).toEqual([
+${roles.join("\n")}
+    ]);
   });
 
   // Pipelines stop before the first account that is still a placeholder, and before an

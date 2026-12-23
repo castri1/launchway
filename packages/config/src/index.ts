@@ -20,8 +20,10 @@ export type { EnvironmentAnswers, LaunchwayAnswers } from "./answers.ts";
 export {
   configFromAnswers,
   DEFAULT_BUDGET_USD,
+  defaultProduction,
   PLACEHOLDER_COUNT,
   placeholderAccountId,
+  productionOf,
   validateAnswers,
 } from "./answers.ts";
 export type {
@@ -94,8 +96,9 @@ export function availabilityZonesOf(
 
 /**
  * Checks an environment list and returns the problems found, or an empty list. Names and
- * accounts must be unique, the devops account must not be an environment, and the VPC address
- * ranges must be valid IPv4 ranges that don't overlap.
+ * accounts must be unique, the devops account must not be an environment, the VPC address
+ * ranges must be valid IPv4 ranges that don't overlap, and production must be unambiguous
+ * (`productionProblems`).
  */
 export function validateEnvironments(
   list: readonly Environment[],
@@ -229,10 +232,75 @@ export function validateEnvironments(
     }
     ranges.push({ name: env.name, cidr: env.cidr, ...range });
   }
+  problems.push(...productionProblems(list));
   if (!ACCOUNT_ID.test(devopsAccount.account)) {
     problems.push(
       `The devops account "${devopsAccount.account}" is not a 12-digit AWS account ID.`,
     );
+  }
+  return problems;
+}
+
+/** The names that mean production when no environment sets `production`. */
+const PRODUCTION_NAMES = ["prod", "production"];
+
+/**
+ * Checks `production`: it is only ever `true`. When some environment sets it, every environment
+ * named `prod` or `production` sets it too. When none sets it (production is then the last
+ * environment, `isProduction`), no environment named `prod` or `production` comes before the
+ * last one, and no earlier environment has `approvalBefore` while the last one doesn't. Those
+ * happen when an environment is added after production in a repository created before
+ * `production` existed (0.1.0 and 0.2.0 wrote `approvalBefore` only on production): the new one
+ * would silently become production, and the real one would lose its approval, deletion
+ * protection and backups.
+ */
+function productionProblems(list: readonly Environment[]): string[] {
+  const problems: string[] = [];
+  for (const env of list) {
+    const production: unknown = env.production;
+    if (production !== undefined && production !== true) {
+      problems.push(
+        `Environment "${env.name}": production can only be true. Remove it from environments that are not production.`,
+      );
+    }
+  }
+  const last = list.at(-1);
+  const marked = list.some((e) => e.production === true);
+  if (marked) {
+    // An environment named like production but not marked would get no approval or protection.
+    for (const env of list) {
+      if (PRODUCTION_NAMES.includes(env.name) && env.production !== true) {
+        problems.push(
+          `Environment "${env.name}" is named like production but isn't marked production, while ${list
+            .filter((e) => e.production === true)
+            .map((e) => e.name)
+            .join(
+              ", ",
+            )} is: ${env.name} would get no approval of its own, deletion protection or backups. Mark it with production: true, or rename it.`,
+        );
+      }
+    }
+  } else if (last !== undefined) {
+    for (const env of list.slice(0, -1)) {
+      if (PRODUCTION_NAMES.includes(env.name)) {
+        problems.push(
+          `Environment "${env.name}" comes before "${last.name}", and no environment sets production, so "${last.name}" is production (the last environment) and ${env.name} is not: it would get no approval of its own, deletion protection or backups. Mark production explicitly: add production: true to ${env.name} (and to any other environment that serves real users).`,
+        );
+      }
+    }
+    // 0.1.0 and 0.2.0 wrote approvalBefore only on production, the last environment. An earlier
+    // environment with it and a last one without means an environment was added after
+    // production, which would silently become production.
+    const approved = list.slice(0, -1).filter((e) => e.approvalBefore === true);
+    if (approved.length > 0 && last.approvalBefore !== true) {
+      problems.push(
+        `No environment is marked production, so the last one (${last.name}) would be. ${approved
+          .map((e) => e.name)
+          .join(
+            ", ",
+          )} ${approved.length === 1 ? "has an approval, which" : "have an approval, which"} 0.1.0 and 0.2.0 wrote only on production: add production: true to the environment that is production.`,
+      );
+    }
   }
   return problems;
 }
@@ -386,7 +454,7 @@ export function prepareRoleArnPattern(devopsAccount: string, environment: string
 }
 
 type PipelineEnvironment = Account &
-  Pick<Environment, "name" | "approvalBefore" | "accountSetupVersion">;
+  Pick<Environment, "name" | "approvalBefore" | "accountSetupVersion" | "production">;
 
 /** Whether a person has deployed the change-set role to this environment's account. */
 export function hasChangeSetRole(env: Pick<Environment, "accountSetupVersion">): boolean {
@@ -406,13 +474,11 @@ export type NotDeployable =
 export function firstNotDeployable(
   environments: readonly PipelineEnvironment[],
 ): NotDeployable | undefined {
-  const last = environments.at(-1)?.name;
   for (const env of environments) {
     if (isPlaceholderAccountId(env.account)) {
       return { reason: "placeholder", environment: env.name };
     }
-    const approval = env.approvalBefore === true || env.name === last;
-    if (approval && !hasChangeSetRole(env)) {
+    if (needsApproval(env, environments) && !hasChangeSetRole(env)) {
       return {
         reason: "account-setup",
         environment: env.name,
@@ -567,14 +633,35 @@ export function getEnvironment<T extends Environment>(list: readonly T[], name: 
 }
 
 /**
- * True for the last environment in the list, which serves real users. Patterns give its
- * resources deletion protection and backups.
+ * True for an environment that serves real users: one with `production: true` or, when no
+ * environment of the list sets it, the last environment (as repositories created before
+ * `production` existed have it). Several environments can be production, and production need
+ * not be last. Patterns give its resources deletion protection and backups.
  */
-export function isProduction(env: Environment, list: readonly Environment[]): boolean {
+export function isProduction(
+  env: Pick<Environment, "name">,
+  list: readonly Pick<Environment, "name" | "production">[],
+): boolean {
+  if (list.some((e) => e.production === true)) {
+    return list.find((e) => e.name === env.name)?.production === true;
+  }
   return list.at(-1)?.name === env.name;
 }
 
-/** True when a manual approval comes before this environment: the last one always, others when `approvalBefore` is set. */
-export function needsApproval(env: Environment, list: readonly Environment[]): boolean {
+/** The production environments of a list, in order (`isProduction`). */
+export function productionEnvironments<T extends Pick<Environment, "name" | "production">>(
+  list: readonly T[],
+): T[] {
+  return list.filter((env) => isProduction(env, list));
+}
+
+/**
+ * True when a manual approval comes before this environment: production always, others when
+ * `approvalBefore` is set.
+ */
+export function needsApproval(
+  env: Pick<Environment, "name" | "approvalBefore">,
+  list: readonly Pick<Environment, "name" | "production">[],
+): boolean {
   return env.approvalBefore === true || isProduction(env, list);
 }

@@ -12,6 +12,10 @@ export const config = defineConfig({ devops, environments, pipelines });
 
 Commands use `loadRepoConfig(findRepoRoot(process.cwd()))`.
 
+`production: true` marks production (`isProduction`; when no environment sets it, the last one
+is), which always needs an approval before it deploys (`needsApproval`); `approvalBefore` adds
+one before any other environment.
+
 It also holds what `create-launchway` collects (`LaunchwayAnswers`, `validateAnswers`,
 `configFromAnswers`) and what each account costs (`accountCosts`, `FIXED_COSTS`, `USAGE_COSTS`:
 estimates with a pricing link each).

@@ -7,7 +7,9 @@ import {
   COSTS_REGION,
   configFromAnswers,
   FREE_ITEMS,
+  isProduction,
   type LaunchwayAnswers,
+  needsApproval,
   USAGE_COSTS,
 } from "@launchway/config";
 import { ARROW, wrapWords } from "./ui.ts";
@@ -33,6 +35,49 @@ export const COSTS_TITLE = "What it costs";
 /** The width the boxes' lines are wrapped to, so they fit a terminal of 80 columns. */
 const WIDTH = 72;
 
+/** The widest label text is wrapped beside; a longer one gets lines of its own. */
+const MAX_LABEL = 32;
+
+/**
+ * A table's rows as lines of at most `WIDTH`: a row that fits stays as `table` pads it; a longer
+ * one continues on the next line, indented under its second column, never splitting a cell
+ * (such as "needs approval to deploy").
+ */
+export function fittedTable(rows: readonly (readonly string[])[]): string[] {
+  const widths = (rows[0] ?? []).map((_, column) =>
+    Math.max(...rows.map((cells) => (cells[column] ?? "").length)),
+  );
+  const offsets = widths.map((_, column) =>
+    widths.slice(0, column).reduce((sum, w) => sum + w + 2, 0),
+  );
+  const padded = table(rows);
+  return rows.flatMap((cells, row) => {
+    const whole = padded[row] as string;
+    if (whole.length <= WIDTH) return [whole];
+    const lines: string[] = [];
+    let line = "";
+    cells.forEach((cell, column) => {
+      if (cell === "") return;
+      if (line === "") {
+        line = cell;
+        return;
+      }
+      // On the row's first line the cells stay in their columns; after that they follow on.
+      const start = lines.length === 0 ? (offsets[column] as number) : 0;
+      const placed = line.length + 2 <= start ? `${line.padEnd(start)}${cell}` : `${line}  ${cell}`;
+      if (placed.length <= WIDTH) {
+        line = placed;
+        return;
+      }
+      lines.push(line);
+      const indent = Math.max(2, Math.min(offsets[1] ?? 2, WIDTH - cell.length));
+      line = `${" ".repeat(indent)}${cell}`;
+    });
+    lines.push(line);
+    return lines;
+  });
+}
+
 /** `label` and the words of `text` wrapped beside it: `label  text…` / `       …text`. */
 function labelled(label: string, text: string, labelWidth: number): string[] {
   return wrapWords(text, WIDTH - labelWidth - 2).map(
@@ -56,7 +101,10 @@ export function costLines(answers: LaunchwayAnswers, verbose = false): string[] 
   const width = Math.max(...[...usage.values()].map((names) => names.join(", ").length));
   return [
     ...(total === 0
-      ? ["Fixed: $0 a month in every account. Nothing with a fixed monthly cost is turned on."]
+      ? wrapWords(
+          "Fixed: $0 a month in every account. Nothing with a fixed monthly cost is turned on.",
+          WIDTH,
+        )
       : [
           `Fixed: about ${usd(total)} a month in all.`,
           ...table([
@@ -69,8 +117,15 @@ export function costLines(answers: LaunchwayAnswers, verbose = false): string[] 
         ]),
     "",
     "Billed only by use (nothing while nothing runs):",
+    // Beside their accounts when the names are short; else the names, then the items under them.
     ...[...usage].flatMap(([items, names]) =>
-      labelled(names.join(", "), items, width).map((line) => `  ${line}`),
+      (width <= MAX_LABEL
+        ? labelled(names.join(", "), items, width)
+        : [
+            ...wrapWords(names.join(", "), WIDTH - 2),
+            ...wrapWords(items, WIDTH - 6).map((line) => `    ${line}`),
+          ]
+      ).map((line) => `  ${line}`),
     ),
     ...(verbose
       ? USAGE_COSTS.flatMap((item) =>
@@ -114,13 +169,16 @@ export const SUMMARY_TITLE = "Summary";
 
 /**
  * Every answer, to read before confirming: the repository, then each account in deployment order
- * with its profile, ID, budget and (when they differ) where its alerts go.
+ * with its profile, ID, budget and (when they differ) where its alerts go. Production and the
+ * approvals are read from the config the answers become (`configFromAnswers`), which is what
+ * the repository gets.
  */
 export function summaryLines(
   answers: LaunchwayAnswers,
   profiles: Readonly<Record<string, string>>,
   target: string,
   cwd: string,
+  options: { readonly productionDefaulted?: boolean | undefined } = {},
 ): string[] {
   const config = configFromAnswers(answers);
   const ids = answers.github.ids;
@@ -130,30 +188,47 @@ export function summaryLines(
       name: env.name,
       given: env.account,
       config: config.environments[i] as (typeof config.environments)[number],
-      approval: config.environments[i]?.approvalBefore === true,
+      approval: needsApproval(
+        config.environments[i] as (typeof config.environments)[number],
+        config.environments,
+      ),
     })),
   ];
   const emails = [...new Set(accounts.map((account) => account.config.alertEmail))];
   const oneEmail = emails.length === 1;
   const later = accounts.filter((account) => account.given === undefined);
+  const rows: [string, string][] = [
+    ["Repository", `${answers.name}, in ${shownPath(target, cwd)}`],
+    ["Environments", config.environments.map((env) => env.name).join(` ${ARROW} `)],
+    [
+      "Production",
+      `${config.environments
+        .filter((env) => isProduction(env, config.environments))
+        .map((env) => env.name)
+        .join(", ")}${
+        options.productionDefaulted === true
+          ? " (the last environment; --production chooses another)"
+          : ""
+      }`,
+    ],
+    ["Region", answers.region],
+    [
+      "GitHub",
+      `${answers.github.owner}/${answers.github.repo}${
+        ids === undefined ? "" : ` (owner ID ${ids.owner}, repository ID ${ids.repo})`
+      }`,
+    ],
+    ["Platform owners", answers.codeowners.join(" ")],
+    ["Alerts to", oneEmail ? (emails[0] as string) : "a different address per account (below)"],
+    ["Example", answers.example === true ? "yes, the orders domain" : "no"],
+  ];
+  // Each answer beside its label, wrapped under it when long (many or long environment names).
+  const labelWidth = Math.max(...rows.map(([label]) => label.length));
   return [
-    ...table([
-      ["Repository", `${answers.name}, in ${shownPath(target, cwd)}`],
-      ["Environments", answers.environments.map((env) => env.name).join(` ${ARROW} `)],
-      ["Region", answers.region],
-      [
-        "GitHub",
-        `${answers.github.owner}/${answers.github.repo}${
-          ids === undefined ? "" : ` (owner ID ${ids.owner}, repository ID ${ids.repo})`
-        }`,
-      ],
-      ["Platform owners", answers.codeowners.join(" ")],
-      ["Alerts to", oneEmail ? (emails[0] as string) : "a different address per account (below)"],
-      ["Example", answers.example === true ? "yes, the orders domain" : "no"],
-    ]),
+    ...rows.flatMap(([label, value]) => labelled(label, value, labelWidth)),
     "",
     "Accounts, in deployment order:",
-    ...table([
+    ...fittedTable([
       ["Account", "Profile", "Account ID", "Budget", ...(oneEmail ? [] : ["Alerts to"]), ""],
       ...accounts.map((account) => [
         account.name,

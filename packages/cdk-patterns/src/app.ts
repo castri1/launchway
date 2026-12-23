@@ -57,7 +57,10 @@ export class ProjectStack extends Stack {
   readonly project: string;
   /** The environment's settings, from the repository's config (platform/config/environments.ts). */
   readonly config: Environment;
-  /** True for the last environment in the list, which serves real users. */
+  /**
+   * True for production, which serves real users (`isProduction`: `production: true`, or the
+   * last environment when none is marked).
+   */
   readonly production: boolean;
   /**
    * True for the stack of a domain's own infrastructure (`domains/<domain>/infra`, created with

@@ -130,10 +130,18 @@ export interface Environment extends Account {
   readonly nat: NatMode;
   readonly security: SecuritySwitches;
   /**
-   * Adds a manual approval before this environment in every pipeline. The last environment
-   * always gets one, whatever this says.
+   * Adds a manual approval before this environment in every pipeline. Production always gets
+   * one, whatever this says.
    */
   readonly approvalBefore?: boolean;
+  /**
+   * Marks an environment that serves real users: it always gets an approval before it, and the
+   * patterns give its resources deletion protection and backups. Several environments can set
+   * it, and environments may come after it (such as `dr`). When no environment sets it, the last
+   * environment is production, and no environment named `prod` or `production` may come before
+   * the last one.
+   */
+  readonly production?: true;
   /**
    * The version of the account setup (platform/accounts) a person has deployed to this account
    * with `pnpm account:deploy <name>`. Raise it in a pull request after that deploy; the

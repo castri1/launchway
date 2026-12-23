@@ -67,6 +67,28 @@ describe("clackPrompt", () => {
     expect(t.text()).toContain("acme-platform");
   });
 
+  it("checks any number of options with Space, and none with Enter alone", async () => {
+    const options = [
+      { value: "dev", label: "dev" },
+      { value: "qa", label: "qa" },
+      { value: "staging", label: "staging" },
+    ];
+    const none = terminal();
+    const nothing = none.prompt.multiselect(
+      "Which other environments also need your approval?",
+      options,
+      [],
+    );
+    await none.type(ENTER);
+    await expect(nothing).resolves.toEqual([]);
+    expect(none.text()).toContain("Which other environments also need your approval?");
+
+    const some = terminal();
+    const two = some.prompt.multiselect("Which?", options, []);
+    await some.type(DOWN, " ", DOWN, " ", ENTER);
+    await expect(two).resolves.toEqual(["qa", "staging"]);
+  });
+
   it("answers yes or no", async () => {
     const t = terminal();
     const keep = t.prompt.confirm("Keep these monthly budgets?\nA budget is free.", true);

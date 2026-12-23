@@ -415,6 +415,49 @@ describe("secure defaults", () => {
     );
   });
 
+  it("protects only the environment marked production, also when it isn't last", () => {
+    const [staging, prod] = testEnvironments as [Environment, Environment];
+    const dr: Environment = { ...staging, name: "dr", account: "444444444444" };
+    const environments = [staging, { ...prod, production: true as const }, dr];
+    const { stacks } = testApp(
+      (s) => {
+        const table = new Table(s, "Table", {
+          partitionKey: { name: "id", type: AttributeType.STRING },
+        });
+        suppress(
+          table,
+          "AwsSolutions-DDB3",
+          "Point-in-time recovery is added for prod by the aspect.",
+        );
+      },
+      { config: { environments } },
+    );
+    expect(stacks.map((s) => [s.stackName, s.production, s.terminationProtection])).toEqual([
+      ["orders-orders-api-staging", false, false],
+      ["orders-orders-api-prod", true, true],
+      ["orders-orders-api-dr", false, false],
+    ]);
+    const protectedTable = Match.objectLike({
+      DeletionProtectionEnabled: true,
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+    });
+    const [stagingStack, prodStack, drStack] = stacks as readonly ProjectStack[] as [
+      ProjectStack,
+      ProjectStack,
+      ProjectStack,
+    ];
+    Template.fromStack(prodStack).hasResource("AWS::DynamoDB::Table", {
+      DeletionPolicy: "Retain",
+      Properties: protectedTable,
+    });
+    for (const stack of [stagingStack, drStack]) {
+      Template.fromStack(stack).hasResourceProperties(
+        "AWS::DynamoDB::Table",
+        Match.not(Match.objectLike({ DeletionProtectionEnabled: true })),
+      );
+    }
+  });
+
   it("retains SQS queues in production only", () => {
     const build = (s: Stack) => {
       const queue = new Queue(s, "Queue", { enforceSSL: true });

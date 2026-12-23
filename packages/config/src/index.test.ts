@@ -22,6 +22,7 @@ import {
   pipelineComputes,
   prepareRoleArnPattern,
   prepareRolePath,
+  productionEnvironments,
   validateAccountSetup,
   validateDevops,
   validateEnvironments,
@@ -524,5 +525,148 @@ describe("pipelines", () => {
     expect(problems[0]).toContain("arm-small, microvm-512mb, microvm-1gb");
     expect(problems[1]).toContain("pipelines.compute.deploy is undefined");
     expect(validatePipelines({} as PipelinesConfig)).toHaveLength(2);
+  });
+});
+
+describe("production", () => {
+  const named = (name: string, i: number, extra: Partial<Environment> = {}): Environment =>
+    env({ name, account: `20000000000${i}`, cidr: `10.${10 * (i + 1)}.0.0/16`, ...extra });
+  const devopsAccount = { account: "100000000001", region: "us-east-1" };
+  const list = (
+    overrides: Record<string, Partial<Environment>> = {},
+    names = ["staging", "prod", "dr"],
+  ) => names.map((name, i) => named(name, i, overrides[name]));
+
+  it("is the environments marked, wherever they are, else the last one", () => {
+    const marked = list({ prod: { production: true } });
+    expect(validateEnvironments(marked, devopsAccount)).toEqual([]);
+    expect(productionEnvironments(marked).map((e) => e.name)).toEqual(["prod"]);
+    const [staging, prod, dr] = marked as [Environment, Environment, Environment];
+    expect(isProduction(prod, marked)).toBe(true);
+    expect(isProduction(dr, marked)).toBe(false);
+    expect(needsApproval(prod, marked)).toBe(true);
+    expect(needsApproval(dr, marked)).toBe(false);
+    expect(needsApproval(staging, marked)).toBe(false);
+    expect(needsApproval({ ...dr, approvalBefore: true }, marked)).toBe(true);
+    // Several production environments.
+    const both = list({ prod: { production: true }, dr: { production: true } });
+    expect(productionEnvironments(both).map((e) => e.name)).toEqual(["prod", "dr"]);
+    // None marked: the last one, as in repositories created before production existed.
+    const unmarked = list({}, ["staging", "live"]);
+    expect(productionEnvironments(unmarked).map((e) => e.name)).toEqual(["live"]);
+  });
+
+  it("can only be true", () => {
+    const notTrue = list({
+      prod: { production: false as unknown as true },
+      dr: { production: true },
+    });
+    expect(validateEnvironments(notTrue, devopsAccount)).toContainEqual(
+      'Environment "prod": production can only be true. Remove it from environments that are not production.',
+    );
+  });
+
+  it("refuses an unmarked prod that is not last, which would silently stop being production", () => {
+    expect(validateEnvironments(list(), devopsAccount)).toEqual([
+      'Environment "prod" comes before "dr", and no environment sets production, so "dr" is production (the last environment) and prod is not: it would get no approval of its own, deletion protection or backups. Mark production explicitly: add production: true to prod (and to any other environment that serves real users).',
+    ]);
+    expect(validateEnvironments(list({}, ["staging", "production", "dr"]), devopsAccount)).toEqual([
+      expect.stringMatching(/^Environment "production" comes before "dr"/),
+    ]);
+    // Last, or marked: nothing to say.
+    expect(validateEnvironments(list({}, ["staging", "prod"]), devopsAccount)).toEqual([]);
+    expect(
+      validateEnvironments(
+        list({ dr: { production: true } }, ["staging", "live", "dr"]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses an environment named like production but not marked, when another is", () => {
+    expect(
+      validateEnvironments(
+        list({ staging: { production: true } }, ["staging", "prod"]),
+        devopsAccount,
+      ),
+    ).toEqual([
+      'Environment "prod" is named like production but isn\'t marked production, while staging is: prod would get no approval of its own, deletion protection or backups. Mark it with production: true, or rename it.',
+    ]);
+    expect(validateEnvironments(list({ dr: { production: true } }), devopsAccount)).toEqual([
+      expect.stringMatching(/^Environment "prod" is named like production but isn't marked/),
+    ]);
+    // Both marked: fine.
+    expect(
+      validateEnvironments(
+        list({ prod: { production: true }, dr: { production: true } }),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses an unmarked list whose approval was on a production that is no longer last", () => {
+    // 0.1.0 wrote staging → live with approvalBefore on live; then dr is appended.
+    const renamed = list({ live: { approvalBefore: true } }, ["staging", "live", "dr"]);
+    expect(validateEnvironments(renamed, devopsAccount)).toEqual([
+      "No environment is marked production, so the last one (dr) would be. live has an approval, which 0.1.0 and 0.2.0 wrote only on production: add production: true to the environment that is production.",
+    ]);
+    expect(
+      validateEnvironments(
+        list({ live: { approvalBefore: true, production: true } }, ["staging", "live", "dr"]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+  });
+
+  it("accepts the shapes 0.1.0 and 0.2.0 wrote, unmarked", () => {
+    // prod last with approvalBefore.
+    expect(
+      validateEnvironments(
+        list({ prod: { approvalBefore: true } }, ["staging", "prod"]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+    expect(
+      validateEnvironments(
+        list({ live: { approvalBefore: true } }, ["dev", "qa", "staging", "live"]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+    // A single environment, with or without approvalBefore.
+    expect(validateEnvironments(list({}, ["prod"]), devopsAccount)).toEqual([]);
+    expect(validateEnvironments(list({}, ["live"]), devopsAccount)).toEqual([]);
+    // staging and prod both with approvalBefore.
+    expect(
+      validateEnvironments(
+        list({ staging: { approvalBefore: true }, prod: { approvalBefore: true } }, [
+          "staging",
+          "prod",
+        ]),
+        devopsAccount,
+      ),
+    ).toEqual([]);
+  });
+
+  it("gates the pipelines before production wherever it is, and not before the last one", () => {
+    const at = (name: string, account: string, extra: Record<string, unknown> = {}) => ({
+      name,
+      account,
+      region: "us-east-1",
+      ...extra,
+    });
+    // prod is production without the change-set role: pipelines stop before it, and so before dr.
+    const gated = [
+      at("staging", "200000000002"),
+      at("prod", "300000000003", { production: true }),
+      at("dr", "400000000004"),
+    ];
+    expect(deployableEnvironments(gated).map((e) => e.name)).toEqual(["staging"]);
+    expect(firstNotDeployable(gated)).toMatchObject({
+      reason: "account-setup",
+      environment: "prod",
+    });
+    // With the role, dr (not production, no approval) needs none.
+    const ready = gated.map((e) => (e.name === "prod" ? { ...e, accountSetupVersion: 1 } : e));
+    expect(deployableEnvironments(ready).map((e) => e.name)).toEqual(["staging", "prod", "dr"]);
   });
 });

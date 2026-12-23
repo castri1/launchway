@@ -9,7 +9,15 @@ flags to add.
 
 Environments and accounts:
   --environments <list>            Environments in deployment order, comma-separated.
-                                   Default: staging,prod. Also: dev,qa,staging,prod.
+                                   Default: staging,prod. Also: dev,qa,staging,prod, or
+                                   dev,qa,staging,sandbox,prod.
+  --production <env>               The production environment. Default: the one named prod
+                                   or production (both, when both are there), else the last.
+                                   It always needs approval before it deploys. Replaces the
+                                   production marks of an --answers file.
+  --approval <env>                 Another environment that needs approval before it
+                                   deploys. Repeatable. Default: none. Replaces the approvals
+                                   of an --answers file.
   --devops-profile <profile>       The AWS profile of the devops account (the pipelines).
   --devops-account <id|later>      The devops account ID, or "later" to fill it in later.
   --profile <env>=<profile>        The AWS profile of an environment's account. Repeatable.
@@ -30,7 +38,8 @@ Repository:
 
 Running:
   --answers <file.json>            Read the answers from a file (what --print-answers writes);
-                                   flags override it.
+                                   flags override it, each flag replacing what the file says
+                                   for it.
   --print-answers                  Print the collected answers as JSON and exit; create nothing.
   --dry-run                        Show the summary and what it would create; write nothing.
   --yes                            Create without asking for confirmation.
@@ -68,6 +77,9 @@ export function githubProblem(owner: unknown, repo: unknown): string | undefined
 export interface Flags {
   readonly name?: string;
   readonly environments?: string[];
+  readonly production?: string;
+  /** `--approval <env>`, in the order given. */
+  readonly approvals?: string[];
   readonly devopsProfile?: string;
   readonly devopsAccount?: string;
   /** `--account <env>=<id|later>`, by environment. */
@@ -95,6 +107,8 @@ export interface Flags {
 
 const OPTIONS = {
   environments: { type: "string" },
+  production: { type: "string" },
+  approval: { type: "string", multiple: true },
   "devops-profile": { type: "string" },
   "devops-account": { type: "string" },
   profile: { type: "string", multiple: true },
@@ -205,6 +219,10 @@ export function parseFlags(argv: readonly string[]): Flags {
   return {
     ...(positionals[0] === undefined ? {} : { name: positionals[0] }),
     ...(environments === undefined ? {} : { environments }),
+    ...(values.production === undefined ? {} : { production: values.production.trim() }),
+    ...(values.approval === undefined
+      ? {}
+      : { approvals: values.approval.map((name) => name.trim()) }),
     ...(values["devops-profile"] === undefined ? {} : { devopsProfile: values["devops-profile"] }),
     ...(values["devops-account"] === undefined ? {} : { devopsAccount: values["devops-account"] }),
     accounts: pairs(values.account, "--account", "env>=<id|later"),

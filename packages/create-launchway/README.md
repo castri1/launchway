@@ -10,8 +10,10 @@ npx create-launchway my-company --verbose        # also AWS's and gh's own messa
 npx create-launchway --help                      # every flag
 ```
 
-It asks only what it can't know: the environments (`staging → prod` by default), the AWS account
-of devops and of each environment (picked with the arrow keys from the profiles in
+It asks only what it can't know: the environments (`staging → prod` by default), which one is
+production (asked unless exactly one is named `prod` or `production`), which other environments
+need your approval before they deploy (production always does), the AWS account of devops and of
+each environment (picked with the arrow keys from the profiles in
 `~/.aws/config`, likely ones first, typed, or left for later), the region, the GitHub
 repository, the platform owners (for `CODEOWNERS`), where alerts go, and the monthly budgets.
 It checks that each chosen profile can sign in (`aws sts get-caller-identity`): an expired
@@ -42,9 +44,24 @@ create-launchway acme-platform --github acme/acme-platform --codeowner @acme/pla
   --alert-email aws-alerts@example.com --devops-profile acme-devops \
   --profile staging=acme-staging --account prod=later --yes
 
+create-launchway acme-platform --environments dev,qa,staging,sandbox,prod \
+  --approval qa …                     # qa needs approval too; prod always does
+
 create-launchway acme-platform … --print-answers > answers.json   # review, then replay:
 create-launchway --answers answers.json --yes
 ```
+
+Without a terminal, production is the environment named `prod` or `production` (both, when
+both are there), else the last one, which the summary points out. `--production <env>` chooses
+another; an environment named like production can't be left out of production, so choosing
+another while one is named `prod` fails with exit code 2. No other environment needs approval
+unless `--approval <env>` names it.
+
+Flags override an `--answers` file, each replacing what the file says for it: `--production`
+replaces the file's production marks, and `--approval` replaces the file's approvals (the
+production environments keep theirs). The file keeps each environment's `production` and
+`approvalBefore`; a value it can't carry exactly, such as `"production": false`, is refused with
+exit code 2.
 
 Packages come from the registry in `npm_config_registry`, when it is set. Credentials are never
 read: only the AWS config file (`~/.aws/config`, or `AWS_CONFIG_FILE`).

@@ -98,8 +98,9 @@ ${placeholders.length > 0 ? "5" : "4"}. **Each environment, in order** (${envs.j
    \`platform/config/environments.ts\` in a pull request: pipelines stop before an environment
    that needs an approval until it is set.
 ${placeholders.length > 0 ? "6" : "5"}. **Merge to \`main\`.** The \`deploy\` workflow starts the pipelines of what changed.
-   \`pnpm release:status\` shows how far a commit has got; a person approves the last
-   environment with \`pnpm release:approve\`.
+   \`pnpm release:status\` shows how far a commit has got; a person approves each deploy to
+   production, and to any other environment that needs an approval, with
+   \`pnpm release:approve\`.
 
 ## Adding a domain and a project
 

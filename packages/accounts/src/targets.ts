@@ -20,7 +20,7 @@ export type AccountTarget =
       readonly name: string;
       readonly account: string;
       readonly region: string;
-      /** The last environment in the list. */
+      /** Production (`isProduction`): `production: true`, or the last environment if none is. */
       readonly production: boolean;
       readonly settings: EnvironmentConfig;
     };

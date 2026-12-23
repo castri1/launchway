@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { EnvironmentAnswers } from "@launchway/config";
 import { EXPIRED, type Reply } from "@launchway/platform-shared/testing";
 import { describe, expect, it } from "vitest";
 import { USAGE } from "./args.ts";
@@ -62,6 +63,7 @@ describe("questions on a terminal", () => {
       typed: [
         "acme-platform", // name
         "", // environments: staging → prod
+        "", // no other approvals
         "", // devops: the likely match, acme-devops
         "", // staging: the likely match, acme-staging
         "Later", // prod
@@ -84,8 +86,14 @@ describe("questions on a terminal", () => {
         options: [
           `staging ${ARROW} prod`,
           `dev ${ARROW} qa ${ARROW} staging ${ARROW} prod`,
+          `dev ${ARROW} qa ${ARROW} staging ${ARROW} sandbox ${ARROW} prod`,
           "Another list (up to 8, in deployment order)",
         ],
+      },
+      {
+        message:
+          "Which other environments also need your approval?\nNone is the default: they deploy as soon as the environment before them has passed.",
+        options: ["staging"],
       },
       {
         message: "AWS account for devops (it runs the pipelines)",
@@ -122,6 +130,7 @@ describe("questions on a terminal", () => {
     for (const line of [
       "┌  create-launchway ",
       "Repository name (also the folder it creates) > acme-platform",
+      "prod always needs your approval before it deploys.",
       "Pick the AWS account of devops and of each environment from the 4 profiles",
       "AWS region for every account > ",
       `Signed in: acme-devops ${ARROW} 123456789012, acme-staging ${ARROW} 234567890123`,
@@ -153,6 +162,7 @@ describe("questions on a terminal", () => {
         "Another", // another list
         "Dev, prod", // wrong: uppercase
         "dev,qa,prod",
+        "qa", // qa needs approval too
         "legacy", // devops: legacy, account found at the sign-in check
         "Enter", // dev: type an ID
         "12345", // wrong: not 12 digits
@@ -199,8 +209,19 @@ describe("questions on a terminal", () => {
       devops: { account: "456789012345", alertEmail: "devops@example.net", budgetUsd: 30 },
       environments: [
         { name: "dev", account: "567890123456", alertEmail: "devops@example.net", budgetUsd: 50 },
-        { name: "qa", alertEmail: "qa@example.net", budgetUsd: 75 },
-        { name: "prod", account: "345678901234", alertEmail: "devops@example.net", budgetUsd: 50 },
+        {
+          name: "qa",
+          approvalBefore: true,
+          alertEmail: "qa@example.net",
+          budgetUsd: 75,
+        },
+        {
+          name: "prod",
+          production: true,
+          account: "345678901234",
+          alertEmail: "devops@example.net",
+          budgetUsd: 50,
+        },
       ],
       codeowners: ["@acme"],
       example: true,
@@ -306,8 +327,9 @@ describe("questions on a terminal", () => {
       };
     const ask = (type: "User" | "Organization" | undefined, typed: string[]) =>
       session(["acme-platform", "--print-answers", ...ALL_FLAGS.slice(1, 7)], {
-        // environments, region, GitHub owner and repository, then the owners, then the rest.
-        typed: ["", "", "acme", "", ...typed, "a@example.net", "", "", ""],
+        // environments, approvals, region, GitHub owner and repository, then the owners, then
+        // the rest.
+        typed: ["", "", "", "acme", "", ...typed, "a@example.net", "", "", ""],
         reply: owner(type),
       });
     const asked = (s: Session) => s.texts.find((text) => text.message.startsWith(OWNERS));
@@ -337,7 +359,7 @@ describe("questions on a terminal", () => {
     it("suggests nothing when gh can't tell what the owner is", async () => {
       for (const reply of [owner(undefined), aws()]) {
         const s = await session(["acme-platform", "--print-answers", ...ALL_FLAGS.slice(1, 7)], {
-          typed: ["", "", "acme", "", "", "@acme", "a@example.net", "", "", ""],
+          typed: ["", "", "", "acme", "", "", "@acme", "a@example.net", "", "", ""],
           reply,
         });
         expect(asked(s)).toEqual({
@@ -402,7 +424,7 @@ describe("questions on a terminal", () => {
 
   it("refuses two accounts that are the same", async () => {
     const s = await session(["acme-platform", "--print-answers"], {
-      typed: ["", "acme-devops", "Enter", "123456789012", CTRL_C],
+      typed: ["", "", "acme-devops", "Enter", "123456789012", CTRL_C],
       reply: aws(),
     });
     expect(s.stderr).toContain(
@@ -524,7 +546,7 @@ describe("--answers and --print-answers", () => {
           alertEmail: "aws-alerts@example.net",
           budgetUsd: 50,
         },
-        { name: "prod", alertEmail: "aws-alerts@example.net", budgetUsd: 50 },
+        { name: "prod", production: true, alertEmail: "aws-alerts@example.net", budgetUsd: 50 },
       ],
       codeowners: ["@acme/platform"],
       example: false,
@@ -592,12 +614,140 @@ describe("--answers and --print-answers", () => {
           alertEmail: "aws-alerts@example.net",
           budgetUsd: 50,
         },
-        { name: "prod", account: "345678901234", alertEmail: "prod@example.net", budgetUsd: 80 },
+        {
+          name: "prod",
+          production: true,
+          account: "345678901234",
+          alertEmail: "prod@example.net",
+          budgetUsd: 80,
+        },
       ],
       codeowners: ["@acme/ops"],
       example: false,
     });
     expect(s.events).toEqual([]);
+  });
+
+  it("carries production and approvals through --answers and --print-answers unchanged", async () => {
+    const file = path.join(tempDir(), "answers.json");
+    const env = (name: string, i: number) => ({
+      name,
+      account: `20000000000${i}`,
+      alertEmail: "aws-alerts@example.net",
+      budgetUsd: 50,
+    });
+    const answers: AnswersFile = {
+      name: "acme-platform",
+      region: "eu-west-1",
+      github: { owner: "acme", repo: "acme-platform", ids: { owner: 1, repo: 2 } },
+      devops: { account: "123456789012", alertEmail: "aws-alerts@example.net", budgetUsd: 20 },
+      environments: [
+        env("dev", 1),
+        { ...env("qa", 2), approvalBefore: true },
+        env("staging", 3),
+        { ...env("sandbox", 4) },
+        { ...env("live", 5), production: true },
+      ],
+      codeowners: ["@acme/platform"],
+      example: false,
+    };
+    writeFileSync(file, JSON.stringify(answers));
+    const s = await session(["--answers", file, "--print-answers"], { reply: aws() });
+    expect(s.stderr).toBe("");
+    expect(s.code).toBe(0);
+    expect(printed(s)).toEqual(answers);
+    // Production on another environment than the last replays the same.
+    const live: AnswersFile = {
+      ...answers,
+      environments: answers.environments.map((e) =>
+        e.name === "live"
+          ? { ...env("live", 5) }
+          : e.name === "sandbox"
+            ? { ...e, production: true }
+            : e,
+      ),
+    };
+    writeFileSync(file, JSON.stringify(live));
+    const again = await session(["--answers", file, "--print-answers"], { reply: aws() });
+    expect(again.code).toBe(0);
+    expect(printed(again)).toEqual(live);
+  });
+
+  it("refuses an answers file whose production or approvals it can't carry (exit 2)", async () => {
+    const first = await session([...ALL_FLAGS, "--print-answers"], { reply: aws() });
+    const base = JSON.parse(first.stdout) as AnswersFile;
+    const file = path.join(tempDir(), "answers.json");
+    const refused = async (environments: unknown[], message: string) => {
+      writeFileSync(file, JSON.stringify({ ...base, environments }));
+      const s = await session(["--answers", file, "--print-answers"], { reply: aws() });
+      expect(s.code).toBe(2);
+      expect(s.stdout).toBe("");
+      expect(s.stderr).toContain(message);
+    };
+    const [staging, prod] = base.environments as [EnvironmentAnswers, EnvironmentAnswers];
+    await refused(
+      [staging, { ...prod, production: "yes" }],
+      'environments[1] (prod): "production" must be true or false, not "yes".',
+    );
+    await refused(
+      [{ ...staging, approvalBefore: 1 }, prod],
+      'environments[0] (staging): "approvalBefore" must be true or false, not 1.',
+    );
+    await refused(
+      [{ ...staging, production: false }, prod],
+      'environments[0] (staging): "production" can only be true; leave it out of environments that are not production.',
+    );
+    // prod is named like production: marking another one instead is refused.
+    const { production: _, ...unmarked } = prod;
+    await refused(
+      [{ ...staging, production: true }, unmarked],
+      "--answers: prod is named like production but isn't marked production; choose it with --production prod, or rename it.",
+    );
+  });
+
+  it("lets --production and --approval replace the file's production marks and approvals", async () => {
+    const env = (name: string, i: number) => ({
+      name,
+      account: `20000000000${i}`,
+      alertEmail: "aws-alerts@example.net",
+      budgetUsd: 50,
+    });
+    const answers: AnswersFile = {
+      name: "acme-platform",
+      region: "eu-west-1",
+      github: { owner: "acme", repo: "acme-platform", ids: { owner: 1, repo: 2 } },
+      devops: { account: "123456789012", alertEmail: "aws-alerts@example.net", budgetUsd: 20 },
+      environments: [
+        env("dev", 1),
+        { ...env("qa", 2), approvalBefore: true },
+        env("staging", 3),
+        { ...env("live", 4), production: true },
+        env("dr", 5),
+      ],
+      codeowners: ["@acme/platform"],
+      example: false,
+    };
+    const file = path.join(tempDir(), "answers.json");
+    writeFileSync(file, JSON.stringify(answers));
+    // "P" for production: true, "A" for approvalBefore: true.
+    const marks = (s: Session) =>
+      printed(s).environments.map(
+        (e) =>
+          `${e.name}${e.production === true ? " P" : ""}${e.approvalBefore === true ? " A" : ""}`,
+      );
+    // --approval staging: qa's approval from the file is gone; production keeps its own.
+    const approval = await session(
+      ["--answers", file, "--approval", "staging", "--print-answers"],
+      { reply: aws() },
+    );
+    expect(approval.code).toBe(0);
+    expect(marks(approval)).toEqual(["dev", "qa", "staging A", "live P", "dr"]);
+    // --production dr: live is no longer production; the file's approvals stay.
+    const production = await session(["--answers", file, "--production", "dr", "--print-answers"], {
+      reply: aws(),
+    });
+    expect(production.code).toBe(0);
+    expect(marks(production)).toEqual(["dev", "qa A", "staging", "live", "dr P"]);
   });
 
   it("explains a broken answers file", async () => {
@@ -811,7 +961,10 @@ describe("--dry-run", () => {
   });
 
   it("draws the same summary and plan in clack's frame on a terminal", async () => {
-    const s = await session([...ALL_FLAGS, "--dry-run"], { typed: ["", "", "", ""], reply: aws() });
+    const s = await session([...ALL_FLAGS, "--dry-run"], {
+      typed: ["", "", "", "", ""],
+      reply: aws(),
+    });
     expect(s.code).toBe(0);
     for (const line of [
       "◇  Summary ",
@@ -822,5 +975,194 @@ describe("--dry-run", () => {
     ]) {
       expect(s.stdout).toContain(line);
     }
+  });
+});
+
+describe("production and approvals", () => {
+  /** Flags that answer everything for `list`: every account given. */
+  const withEnvironments = (list: string, ...extra: string[]) => [
+    "acme-platform",
+    "--environments",
+    list,
+    "--devops-account",
+    "123456789012",
+    ...list.split(",").flatMap((name, i) => ["--account", `${name}=20000000000${i + 1}`]),
+    "--github",
+    "acme/acme-platform",
+    "--codeowner",
+    "@acme/platform",
+    "--alert-email",
+    "aws-alerts@example.net",
+    ...extra,
+  ];
+  const shape = (answers: AnswersFile) =>
+    answers.environments.map((env) =>
+      [env.name, env.production, env.approvalBefore].filter((v) => v !== undefined),
+    );
+
+  it("finds production by its name without asking", async () => {
+    const s = await session(
+      [...withEnvironments("dev,qa,staging,sandbox,prod"), "--print-answers"],
+      {
+        reply: aws(),
+      },
+    );
+    expect(s.code).toBe(0);
+    expect(shape(printed(s))).toEqual([["dev"], ["qa"], ["staging"], ["sandbox"], ["prod", true]]);
+  });
+
+  it("takes --production and --approval, and refuses names that aren't environments (exit 2)", async () => {
+    const s = await session(
+      [
+        ...withEnvironments("staging,prod,dr"),
+        "--production",
+        "prod",
+        "--approval",
+        "staging",
+        "--approval",
+        "prod", // production: always needs approval, so this changes nothing
+        "--print-answers",
+      ],
+      { reply: aws() },
+    );
+    expect(s.code).toBe(0);
+    // Production need not be last: dr deploys after it, with no approval of its own.
+    expect(shape(printed(s))).toEqual([["staging", true], ["prod", true], ["dr"]]);
+    const dryRun = await session(
+      [...withEnvironments("staging,prod,dr"), "--production", "prod", "--dry-run"],
+      { reply: aws() },
+    );
+    expect(dryRun.code).toBe(0);
+    expect(dryRun.stdout).toContain("Production       prod\n");
+    expect(dryRun.stdout).toMatch(/prod +- +200000000002 +\$50\/month +needs approval to deploy/);
+    expect(dryRun.stdout).toMatch(/dr +- +200000000003 +\$50\/month\n/);
+
+    const unknown = await session(
+      [...withEnvironments("staging,prod"), "--approval", "qa", "--print-answers"],
+      { reply: aws() },
+    );
+    expect(unknown.code).toBe(2);
+    expect(unknown.stderr).toContain(
+      "--approval qa: qa is not an environment here (staging, prod).",
+    );
+    const wrong = await session(
+      [...withEnvironments("staging,prod"), "--production", "live", "--print-answers"],
+      { reply: aws() },
+    );
+    expect(wrong.code).toBe(2);
+    expect(wrong.stderr).toContain(
+      "--production live: live is not an environment here (staging, prod).",
+    );
+  });
+
+  it("defaults without a terminal to the last environment, says so, and adds no other approvals", async () => {
+    const s = await session([...withEnvironments("staging,live"), "--print-answers"], {
+      reply: aws(),
+    });
+    expect(s.code).toBe(0);
+    expect(shape(printed(s))).toEqual([["staging"], ["live", true]]);
+    const dryRun = await session([...withEnvironments("staging,live"), "--dry-run"], {
+      reply: aws(),
+    });
+    expect(flat(dryRun.stdout)).toContain(
+      "Production live (the last environment; --production chooses another)",
+    );
+  });
+
+  it("makes both prod and production production, without a question", async () => {
+    const s = await session([...withEnvironments("staging,prod,production"), "--print-answers"], {
+      reply: aws(),
+    });
+    expect(s.code).toBe(0);
+    expect(shape(printed(s))).toEqual([["staging"], ["prod", true], ["production", true]]);
+    // Choosing one of them would leave the other named like production but not marked.
+    const chosen = await session(
+      [
+        ...withEnvironments("staging,prod,production"),
+        "--production",
+        "production",
+        "--print-answers",
+      ],
+      { reply: aws() },
+    );
+    expect(chosen.code).toBe(2);
+    expect(chosen.stderr).toContain(
+      "--production production: prod and production are both named like production, so both are production. Leave out --production and the answers file's production marks, or rename one of them.",
+    );
+    // On a terminal neither is asked: the approvals question comes first.
+    const asked = await session(
+      ["acme-platform", "--print-answers", "--environments", "staging,prod,production"],
+      { typed: ["", CTRL_C], reply: aws() },
+    );
+    expect(asked.code).toBe(130);
+    expect(asked.stderr).toContain(
+      "prod and production always need your approval before they deploy.",
+    );
+    expect(asked.choices[0]?.options).toEqual(["staging"]);
+  });
+
+  it("refuses --production on another environment while one is named prod (exit 2)", async () => {
+    const s = await session(
+      [...withEnvironments("staging,prod"), "--production", "staging", "--print-answers"],
+      { reply: aws() },
+    );
+    expect(s.code).toBe(2);
+    expect(s.stdout).toBe("");
+    expect(s.stderr).toContain(
+      "--production staging: prod is named like production but isn't marked production; choose it with --production prod, or rename it.",
+    );
+    // Refused before the summary: nothing about the accounts is shown.
+    const dryRun = await session(
+      [...withEnvironments("staging,prod"), "--production", "staging", "--dry-run"],
+      { reply: aws() },
+    );
+    expect(dryRun.code).toBe(2);
+    expect(dryRun.stdout).not.toContain("Summary");
+  });
+
+  it("asks which environment is production when none is named so, and which others need approval", async () => {
+    const s = await session(["acme-platform", "--print-answers"], {
+      typed: [
+        "Another",
+        "dev, staging, live",
+        "", // production: the last, live
+        "dev, staging", // approvals
+        ...["Later", "Later", "Later", "Enter", "200000000003"],
+        "", // region
+        "acme",
+        "",
+        "@acme/platform",
+        "aws-alerts@example.net",
+        "",
+        "",
+        "",
+      ],
+      reply: aws(),
+    });
+    expect(s.code).toBe(0);
+    expect(s.choices).toContainEqual({
+      message:
+        "Which environment is production?\nIt serves real users: its deploys always need your approval, and its data gets deletion protection and backups.",
+      options: ["dev", "staging", "live"],
+    });
+    expect(s.stderr).toContain("live always needs your approval before it deploys.");
+    expect(s.choices).toContainEqual({
+      message:
+        "Which other environments also need your approval?\nNone is the default: they deploy as soon as the environment before them has passed.",
+      options: ["dev", "staging"],
+    });
+    expect(shape(printed(s))).toEqual([
+      ["dev", true],
+      ["staging", true],
+      ["live", true],
+    ]);
+  });
+
+  it("refuses + in an environment name like any other invalid name", async () => {
+    const s = await session([...withEnvironments("staging,prod+sandbox"), "--print-answers"], {
+      reply: aws(),
+    });
+    expect(s.code).toBe(2);
+    expect(s.stderr).toContain('"prod+sandbox" can\'t be an environment name');
   });
 });

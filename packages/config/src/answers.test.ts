@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   configFromAnswers,
+  defaultProduction,
   type LaunchwayAnswers,
   placeholderAccountId,
+  productionOf,
   validateAnswers,
 } from "./answers.ts";
 import { isPlaceholderAccountId } from "./index.ts";
@@ -20,7 +22,7 @@ const answers: LaunchwayAnswers = {
 };
 
 describe("configFromAnswers", () => {
-  it("fills in the cheapest safe defaults and an approval before the last environment", () => {
+  it("fills in the cheapest safe defaults and marks the last environment production", () => {
     const config = configFromAnswers(answers);
     expect(config.devops).toEqual({
       account: "123456789012",
@@ -37,9 +39,11 @@ describe("configFromAnswers", () => {
         orgPolicies: false,
       },
     });
-    expect(config.environments.map((e) => [e.name, e.account, e.cidr, e.approvalBefore])).toEqual([
-      ["staging", "234567890123", "10.10.0.0/16", undefined],
-      ["prod", "333333333333", "10.20.0.0/16", true],
+    expect(
+      config.environments.map((e) => [e.name, e.account, e.cidr, e.production, e.approvalBefore]),
+    ).toEqual([
+      ["staging", "234567890123", "10.10.0.0/16", undefined, undefined],
+      ["prod", "333333333333", "10.20.0.0/16", true, true],
     ]);
     const prod = config.environments[1];
     expect(prod?.nat).toBe("none");
@@ -49,14 +53,55 @@ describe("configFromAnswers", () => {
     expect(config.pipelines).toEqual({ compute: { build: "arm-small", deploy: "microvm-512mb" } });
   });
 
-  it("gives a single environment no approval", () => {
+  it("makes a single environment production", () => {
     const config = configFromAnswers({
       ...answers,
       environments: answers.environments.slice(0, 1),
     });
-    expect(config.environments[0]?.approvalBefore).toBeUndefined();
+    expect(config.environments[0]?.production).toBe(true);
+    expect(config.environments[0]?.approvalBefore).toBe(true);
   });
 
+  it("writes production and approvals, wherever production is", () => {
+    const list = ["dev", "qa", "staging", "sandbox", "prod"].map((name, i) => ({
+      name,
+      account: `20000000000${i}`,
+      alertEmail: "aws@example.net",
+      ...(name === "qa" ? { approvalBefore: true } : {}),
+    }));
+    const config = configFromAnswers({ ...answers, environments: list });
+    expect(config.environments.map((e) => [e.name, e.production, e.approvalBefore])).toEqual([
+      ["dev", undefined, undefined],
+      ["qa", undefined, true],
+      ["staging", undefined, undefined],
+      ["sandbox", undefined, undefined],
+      ["prod", true, true],
+    ]);
+    expect(validateAnswers({ ...answers, environments: list })).toEqual([]);
+    // Production chosen in the answers wins over the name, and need not be last.
+    const marked = list.map((e) => (e.name === "staging" ? { ...e, production: true } : e));
+    expect(productionOf(marked)).toEqual(["staging"]);
+    const dr = [...list, { name: "dr", account: "200000000009", alertEmail: "aws@example.net" }];
+    expect(productionOf(dr)).toEqual(["prod"]);
+    expect(validateAnswers({ ...answers, environments: dr })).toEqual([]);
+  });
+});
+
+describe("defaultProduction", () => {
+  const names = (...list: string[]) => list.map((name) => ({ name }));
+
+  it("is the one named prod or production, else the last, as isProduction falls back to", () => {
+    expect(defaultProduction(names("staging", "production"))).toEqual(["production"]);
+    expect(defaultProduction(names("prod", "dr"))).toEqual(["prod"]);
+    expect(defaultProduction(names("staging", "live"))).toEqual(["live"]);
+  });
+
+  it("is both when both prod and production are there", () => {
+    expect(defaultProduction(names("prod", "production"))).toEqual(["prod", "production"]);
+  });
+});
+
+describe("configFromAnswers with four environments", () => {
   it("numbers address ranges for four environments without overlap", () => {
     const four = ["dev", "qa", "staging", "prod"].map((name, i) => ({
       name,
@@ -100,6 +145,28 @@ describe("validateAnswers", () => {
         expect.stringMatching(/budget of devops/),
         expect.stringMatching(/234567890123/),
       ]),
+    );
+  });
+
+  it("explains production problems and odd values", () => {
+    const environments = ["staging", "prod", "production"].map((name, i) => ({
+      name,
+      account: `20000000000${i}`,
+      alertEmail: "aws@example.net",
+    }));
+    // Unmarked, both are production; marking only one leaves the other named like production.
+    expect(productionOf(environments)).toEqual(["prod", "production"]);
+    expect(validateAnswers({ ...answers, environments })).toEqual([]);
+    const chosen = environments.map((e) => (e.name === "prod" ? { ...e, production: true } : e));
+    expect(validateAnswers({ ...answers, environments: chosen })).toEqual([
+      expect.stringMatching(/^Environment "production" is named like production but isn't marked/),
+    ]);
+    const odd = environments.map((env) => ({
+      ...env,
+      approvalBefore: "yes" as unknown as boolean,
+    }));
+    expect(validateAnswers({ ...answers, environments: odd })).toContain(
+      'Environment "staging": approvalBefore must be true or false.',
     );
   });
 

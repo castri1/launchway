@@ -48,8 +48,8 @@ export const pipelines: PipelinesConfig = {
 };
 
 /**
- * Three environments: dev, staging (with `approvalBefore`) and prod. The two that need approval
- * have the change-set role (account setup version 1).
+ * Three environments: dev, staging (with `approvalBefore`) and prod (production). The two that
+ * need approval have the change-set role (account setup version 1).
  */
 export const threeEnvironments: Environment[] = [
   {
@@ -77,6 +77,9 @@ export const threeEnvironments: Environment[] = [
     cidr: "10.30.0.0/16",
     nat: "none",
     security,
+    // Marked: with staging's approvalBefore and none on prod, the config check would refuse an
+    // unmarked list (0.1.0 and 0.2.0 wrote approvalBefore only on production).
+    production: true,
     accountSetupVersion: 1,
   },
 ];
