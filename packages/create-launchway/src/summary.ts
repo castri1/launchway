@@ -35,6 +35,49 @@ export const COSTS_TITLE = "What it costs";
 /** The width the boxes' lines are wrapped to, so they fit a terminal of 80 columns. */
 const WIDTH = 72;
 
+/** The widest label text is wrapped beside; a longer one gets lines of its own. */
+const MAX_LABEL = 32;
+
+/**
+ * A table's rows as lines of at most `WIDTH`: a row that fits stays as `table` pads it; a longer
+ * one continues on the next line, indented under its second column, never splitting a cell
+ * (such as "needs approval to deploy").
+ */
+export function fittedTable(rows: readonly (readonly string[])[]): string[] {
+  const widths = (rows[0] ?? []).map((_, column) =>
+    Math.max(...rows.map((cells) => (cells[column] ?? "").length)),
+  );
+  const offsets = widths.map((_, column) =>
+    widths.slice(0, column).reduce((sum, w) => sum + w + 2, 0),
+  );
+  const padded = table(rows);
+  return rows.flatMap((cells, row) => {
+    const whole = padded[row] as string;
+    if (whole.length <= WIDTH) return [whole];
+    const lines: string[] = [];
+    let line = "";
+    cells.forEach((cell, column) => {
+      if (cell === "") return;
+      if (line === "") {
+        line = cell;
+        return;
+      }
+      // On the row's first line the cells stay in their columns; after that they follow on.
+      const start = lines.length === 0 ? (offsets[column] as number) : 0;
+      const placed = line.length + 2 <= start ? `${line.padEnd(start)}${cell}` : `${line}  ${cell}`;
+      if (placed.length <= WIDTH) {
+        line = placed;
+        return;
+      }
+      lines.push(line);
+      const indent = Math.max(2, Math.min(offsets[1] ?? 2, WIDTH - cell.length));
+      line = `${" ".repeat(indent)}${cell}`;
+    });
+    lines.push(line);
+    return lines;
+  });
+}
+
 /** `label` and the words of `text` wrapped beside it: `label  text…` / `       …text`. */
 function labelled(label: string, text: string, labelWidth: number): string[] {
   return wrapWords(text, WIDTH - labelWidth - 2).map(
@@ -58,7 +101,10 @@ export function costLines(answers: LaunchwayAnswers, verbose = false): string[] 
   const width = Math.max(...[...usage.values()].map((names) => names.join(", ").length));
   return [
     ...(total === 0
-      ? ["Fixed: $0 a month in every account. Nothing with a fixed monthly cost is turned on."]
+      ? wrapWords(
+          "Fixed: $0 a month in every account. Nothing with a fixed monthly cost is turned on.",
+          WIDTH,
+        )
       : [
           `Fixed: about ${usd(total)} a month in all.`,
           ...table([
@@ -71,8 +117,15 @@ export function costLines(answers: LaunchwayAnswers, verbose = false): string[] 
         ]),
     "",
     "Billed only by use (nothing while nothing runs):",
+    // Beside their accounts when the names are short; else the names, then the items under them.
     ...[...usage].flatMap(([items, names]) =>
-      labelled(names.join(", "), items, width).map((line) => `  ${line}`),
+      (width <= MAX_LABEL
+        ? labelled(names.join(", "), items, width)
+        : [
+            ...wrapWords(names.join(", "), WIDTH - 2),
+            ...wrapWords(items, WIDTH - 6).map((line) => `    ${line}`),
+          ]
+      ).map((line) => `  ${line}`),
     ),
     ...(verbose
       ? USAGE_COSTS.flatMap((item) =>
@@ -175,7 +228,7 @@ export function summaryLines(
     ...rows.flatMap(([label, value]) => labelled(label, value, labelWidth)),
     "",
     "Accounts, in deployment order:",
-    ...table([
+    ...fittedTable([
       ["Account", "Profile", "Account ID", "Budget", ...(oneEmail ? [] : ["Alerts to"]), ""],
       ...accounts.map((account) => [
         account.name,

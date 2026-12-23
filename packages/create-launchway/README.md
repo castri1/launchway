@@ -51,11 +51,17 @@ create-launchway acme-platform … --print-answers > answers.json   # review, th
 create-launchway --answers answers.json --yes
 ```
 
-Without a terminal, production is the environment named `prod` or `production`, else the last
-one, which the summary points out; `--production <env>` chooses another, and is needed when
-both `prod` and `production` are environments. No other environment needs approval unless
-`--approval <env>` names it. An answers file keeps each environment's `production` and
-`approvalBefore`; one it can't read is refused with exit code 2.
+Without a terminal, production is the environment named `prod` or `production` (both, when
+both are there), else the last one, which the summary points out. `--production <env>` chooses
+another; an environment named like production can't be left out of production, so choosing
+another while one is named `prod` fails with exit code 2. No other environment needs approval
+unless `--approval <env>` names it.
+
+Flags override an `--answers` file, each replacing what the file says for it: `--production`
+replaces the file's production marks, and `--approval` replaces the file's approvals (the
+production environments keep theirs). The file keeps each environment's `production` and
+`approvalBefore`; a value it can't carry exactly, such as `"production": false`, is refused with
+exit code 2.
 
 Packages come from the registry in `npm_config_registry`, when it is set. Credentials are never
 read: only the AWS config file (`~/.aws/config`, or `AWS_CONFIG_FILE`).

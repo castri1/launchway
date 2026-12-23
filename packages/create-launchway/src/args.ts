@@ -12,11 +12,12 @@ Environments and accounts:
                                    Default: staging,prod. Also: dev,qa,staging,prod, or
                                    dev,qa,staging,sandbox,prod.
   --production <env>               The production environment. Default: the one named prod
-                                   or production, else the last. It always needs approval
-                                   before it deploys. Needed when both prod and production
-                                   are environments.
+                                   or production (both, when both are there), else the last.
+                                   It always needs approval before it deploys. Replaces the
+                                   production marks of an --answers file.
   --approval <env>                 Another environment that needs approval before it
-                                   deploys. Repeatable. Default: none.
+                                   deploys. Repeatable. Default: none. Replaces the approvals
+                                   of an --answers file.
   --devops-profile <profile>       The AWS profile of the devops account (the pipelines).
   --devops-account <id|later>      The devops account ID, or "later" to fill it in later.
   --profile <env>=<profile>        The AWS profile of an environment's account. Repeatable.
@@ -37,7 +38,8 @@ Repository:
 
 Running:
   --answers <file.json>            Read the answers from a file (what --print-answers writes);
-                                   flags override it.
+                                   flags override it, each flag replacing what the file says
+                                   for it.
   --print-answers                  Print the collected answers as JSON and exit; create nothing.
   --dry-run                        Show the summary and what it would create; write nothing.
   --yes                            Create without asking for confirmation.

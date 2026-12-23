@@ -219,13 +219,16 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
   const slotNames = ["devops", ...names];
   checkSlotNames(flags, names, slotNames);
 
-  // Production: --production, the answers file, the one environment named prod or production,
-  // or a question (every environment, the last by default). Without a terminal: the last, and
-  // the summary says so; with both prod and production, --production is needed.
+  // Production: --production (which replaces the file's marks), the answers file, the
+  // environments named prod or production (both, when both are there), or a question (every
+  // environment, the last by default). Without a terminal: the last, and the summary says so.
+  // An environment named like production is always production: the repository's check refuses
+  // one left unmarked while another is marked.
   let production: string[];
   let productionDefaulted = false;
   const fromFile = names.filter((name) => fileEnvironments.get(name)?.production === true);
   const named = names.filter((name) => NAMED_PRODUCTION.has(name));
+  let source = "--environments";
   if (flags.production !== undefined) {
     if (!names.includes(flags.production)) {
       throw new UsageError(
@@ -233,33 +236,36 @@ export async function collect(deps: CollectDeps): Promise<Collected> {
       );
     }
     production = [flags.production];
+    source = `--production ${flags.production}`;
   } else if (fromFile.length > 0) {
     production = fromFile;
-  } else if (named.length === 1) {
+    source = "--answers";
+  } else if (named.length > 0) {
     production = named;
-  } else if (named.length > 1 && flags.environments === undefined && file.environments) {
-    throw new UsageError(
-      `--answers: both prod and production are environments and neither has "production": true. Mark the production one in the file, or give --production prod or --production production.`,
-    );
   } else if (prompt) {
     production = [
       await prompt.select(
-        `Which environment is production?\nIt serves real users: its deploys always need your approval, and its data gets deletion protection and backups.${named.length > 1 ? " Both prod and production are in the list: pick one." : ""}`,
+        "Which environment is production?\nIt serves real users: its deploys always need your approval, and its data gets deletion protection and backups.",
         names.map((name) => ({ value: name, label: name })),
-        named.length > 1 ? undefined : names.at(-1),
+        names.at(-1),
       ),
     ];
-  } else if (named.length > 1) {
-    throw new UsageError(
-      "--production: both prod and production are environments, so say which one is production: --production prod or --production production.",
-    );
   } else {
     production = [names.at(-1) as string];
     productionDefaulted = true;
   }
+  const unmarked = named.filter((name) => !production.includes(name));
+  if (unmarked.length > 0) {
+    const [first] = unmarked as [string];
+    throw new UsageError(
+      named.length > 1
+        ? `${source}: prod and production are both named like production, so both are production. Leave out --production and the answers file's production marks, or rename one of them.`
+        : `${source}: ${first} is named like production but isn't marked production; choose it with --production ${first}, or rename it.`,
+    );
+  }
 
-  // Approvals: production always needs one; --approval, the answers file or a question adds
-  // others. Without a terminal, none.
+  // Approvals: production always needs one; --approval (which replaces the file's approvals),
+  // the answers file or a question adds others. Without a terminal, none.
   const others = names.filter((name) => !production.includes(name));
   let approvals: string[];
   if (flags.approvals !== undefined) {
@@ -841,6 +847,11 @@ export function readAnswersFile(file: string): Partial<AnswersFile> {
           `--answers ${file}: ${label}: "${field}" must be true or false, not ${JSON.stringify(entry[field])}.`,
         );
       }
+    }
+    if (entry.production === false) {
+      throw new UsageError(
+        `--answers ${file}: ${label}: "production" can only be true; leave it out of environments that are not production.`,
+      );
     }
   });
   return value;

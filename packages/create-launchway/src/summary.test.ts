@@ -67,10 +67,10 @@ describe("summaryLines", () => {
     expect(lines).toContain("Alerts to        a different address per account (below)");
     expect(lines).toContain("Example          yes, the orders domain");
     expect(lines).toContain("devops   -        123456789012  $20/month  aws-alerts@example.net");
-    // A single environment is production, so it needs approval too.
-    expect(lines).toContain(
-      "prod     -        345678901234  $80/month  prod@example.net        needs approval to deploy",
-    );
+    // A single environment is production, so it needs approval too. The row is too wide for
+    // the box, so it goes on under its second column, with the marker whole.
+    const prod = lines.indexOf("prod     -        345678901234  $80/month  prod@example.net");
+    expect(lines[prod + 1]).toBe("         needs approval to deploy");
     expect(lines.join("\n")).not.toContain("later");
   });
 
@@ -146,9 +146,10 @@ describe("summaryLines", () => {
 describe("costLines", () => {
   it("says nothing fixed is on, and groups the accounts billed for the same things", () => {
     const lines = costLines(ANSWERS);
-    expect(lines[0]).toBe(
-      "Fixed: $0 a month in every account. Nothing with a fixed monthly cost is turned on.",
-    );
+    expect(lines.slice(0, 2)).toEqual([
+      "Fixed: $0 a month in every account. Nothing with a fixed monthly cost is",
+      "turned on.",
+    ]);
     expect(lines.find((line) => line.startsWith("  devops "))).toMatch(/CodePipeline/);
     expect(lines.find((line) => line.startsWith("  staging, prod "))).toMatch(/Lambda/);
     const text = lines.join(" ").replace(/\s+/g, " ");
@@ -158,7 +159,7 @@ describe("costLines", () => {
     expect(text).toContain("--verbose shows the estimate of each item.");
     expect(text).not.toContain("https://");
     // Wrapped to fit a terminal of 80 columns, inside the box.
-    for (const line of lines) expect(line.length).toBeLessThanOrEqual(84);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(74);
   });
 
   it("adds each item's estimate and pricing page with --verbose", () => {

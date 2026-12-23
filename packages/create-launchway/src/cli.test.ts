@@ -646,7 +646,7 @@ describe("--answers and --print-answers", () => {
         { ...env("qa", 2), approvalBefore: true },
         env("staging", 3),
         { ...env("sandbox", 4) },
-        { ...env("prod", 5), production: true },
+        { ...env("live", 5), production: true },
       ],
       codeowners: ["@acme/platform"],
       example: false,
@@ -656,12 +656,12 @@ describe("--answers and --print-answers", () => {
     expect(s.stderr).toBe("");
     expect(s.code).toBe(0);
     expect(printed(s)).toEqual(answers);
-    // Production chosen in the file wins over the name, and replays the same.
+    // Production on another environment than the last replays the same.
     const live: AnswersFile = {
       ...answers,
       environments: answers.environments.map((e) =>
-        e.name === "prod"
-          ? { ...env("prod", 5) }
+        e.name === "live"
+          ? { ...env("live", 5) }
           : e.name === "sandbox"
             ? { ...e, production: true }
             : e,
@@ -693,11 +693,59 @@ describe("--answers and --print-answers", () => {
       [{ ...staging, approvalBefore: 1 }, prod],
       'environments[0] (staging): "approvalBefore" must be true or false, not 1.',
     );
+    await refused(
+      [{ ...staging, production: false }, prod],
+      'environments[0] (staging): "production" can only be true; leave it out of environments that are not production.',
+    );
+    // prod is named like production: marking another one instead is refused.
     const { production: _, ...unmarked } = prod;
     await refused(
-      [staging, unmarked, { ...unmarked, name: "production" }],
-      '--answers: both prod and production are environments and neither has "production": true.',
+      [{ ...staging, production: true }, unmarked],
+      "--answers: prod is named like production but isn't marked production; choose it with --production prod, or rename it.",
     );
+  });
+
+  it("lets --production and --approval replace the file's production marks and approvals", async () => {
+    const env = (name: string, i: number) => ({
+      name,
+      account: `20000000000${i}`,
+      alertEmail: "aws-alerts@example.net",
+      budgetUsd: 50,
+    });
+    const answers: AnswersFile = {
+      name: "acme-platform",
+      region: "eu-west-1",
+      github: { owner: "acme", repo: "acme-platform", ids: { owner: 1, repo: 2 } },
+      devops: { account: "123456789012", alertEmail: "aws-alerts@example.net", budgetUsd: 20 },
+      environments: [
+        env("dev", 1),
+        { ...env("qa", 2), approvalBefore: true },
+        env("staging", 3),
+        { ...env("live", 4), production: true },
+        env("dr", 5),
+      ],
+      codeowners: ["@acme/platform"],
+      example: false,
+    };
+    const file = path.join(tempDir(), "answers.json");
+    writeFileSync(file, JSON.stringify(answers));
+    const marks = (s: Session) =>
+      printed(s).environments.map((e) =>
+        [e.name, e.production, e.approvalBefore].filter((v) => v !== undefined),
+      );
+    // --approval staging: qa's approval from the file is gone; production keeps its own.
+    const approval = await session(
+      ["--answers", file, "--approval", "staging", "--print-answers"],
+      { reply: aws() },
+    );
+    expect(approval.code).toBe(0);
+    expect(marks(approval)).toEqual([["dev"], ["qa"], ["staging", true], ["live", true], ["dr"]]);
+    // --production dr: live is no longer production; the file's approvals stay.
+    const production = await session(["--answers", file, "--production", "dr", "--print-answers"], {
+      reply: aws(),
+    });
+    expect(production.code).toBe(0);
+    expect(marks(production)).toEqual([["dev"], ["qa", true], ["staging"], ["live"], ["dr", true]]);
   });
 
   it("explains a broken answers file", async () => {
@@ -1019,14 +1067,13 @@ describe("production and approvals", () => {
     );
   });
 
-  it("needs --production without a terminal when both prod and production are environments", async () => {
+  it("makes both prod and production production, without a question", async () => {
     const s = await session([...withEnvironments("staging,prod,production"), "--print-answers"], {
       reply: aws(),
     });
-    expect(s.code).toBe(2);
-    expect(s.stderr).toContain(
-      "--production: both prod and production are environments, so say which one is production: --production prod or --production production.",
-    );
+    expect(s.code).toBe(0);
+    expect(shape(printed(s))).toEqual([["staging"], ["prod", true], ["production", true]]);
+    // Choosing one of them would leave the other named like production but not marked.
     const chosen = await session(
       [
         ...withEnvironments("staging,prod,production"),
@@ -1036,23 +1083,39 @@ describe("production and approvals", () => {
       ],
       { reply: aws() },
     );
-    expect(chosen.code).toBe(0);
-    expect(shape(printed(chosen))).toEqual([["staging"], ["prod"], ["production", true]]);
+    expect(chosen.code).toBe(2);
+    expect(chosen.stderr).toContain(
+      "--production production: prod and production are both named like production, so both are production. Leave out --production and the answers file's production marks, or rename one of them.",
+    );
+    // On a terminal neither is asked: the approvals question comes first.
+    const asked = await session(
+      ["acme-platform", "--print-answers", "--environments", "staging,prod,production"],
+      { typed: ["", CTRL_C], reply: aws() },
+    );
+    expect(asked.code).toBe(130);
+    expect(asked.stderr).toContain(
+      "prod and production always need your approval before they deploy.",
+    );
+    expect(asked.choices[0]?.options).toEqual(["staging"]);
   });
 
-  it("asks which one is production on a terminal when both prod and production are there", async () => {
+  it("refuses --production on another environment while one is named prod (exit 2)", async () => {
     const s = await session(
-      ["acme-platform", "--print-answers", "--environments", "prod,production"],
-      { typed: ["prod", CTRL_C], reply: aws() },
+      [...withEnvironments("staging,prod"), "--production", "staging", "--print-answers"],
+      { reply: aws() },
     );
-    expect(s.code).toBe(130);
-    expect(s.choices[0]).toEqual({
-      message:
-        "Which environment is production?\nIt serves real users: its deploys always need your approval, and its data gets deletion protection and backups. Both prod and production are in the list: pick one.",
-      options: ["prod", "production"],
-    });
-    expect(s.stderr).toContain("prod always needs your approval before it deploys.");
-    expect(s.choices[1]?.options).toEqual(["production"]);
+    expect(s.code).toBe(2);
+    expect(s.stdout).toBe("");
+    expect(s.stderr).toContain(
+      "--production staging: prod is named like production but isn't marked production; choose it with --production prod, or rename it.",
+    );
+    // Refused before the summary: nothing about the accounts is shown.
+    const dryRun = await session(
+      [...withEnvironments("staging,prod"), "--production", "staging", "--dry-run"],
+      { reply: aws() },
+    );
+    expect(dryRun.code).toBe(2);
+    expect(dryRun.stdout).not.toContain("Summary");
   });
 
   it("asks which environment is production when none is named so, and which others need approval", async () => {
