@@ -9,9 +9,12 @@
  *   approve            approves the publish run waiting for the `npm` environment and watches it
  *   status [version]   each package's versions on npm, and whether a version has provenance
  *
- * `setup`, `tag` and `approve` change npm or start a publish: they are for a person in a terminal.
- * They refuse without one and when an agent runs them (`CLAUDECODE` set), and ask before they act.
- * Nothing here publishes: only publish.yml does, after the `npm` environment is approved.
+ * `setup` changes npm (with 2FA): only a person runs it, in a terminal. `tag` and `approve` ask
+ * before they act; without a terminal, or under an agent (`CLAUDECODE` set), they take
+ * `--confirm v<version>` instead, the exact tag the owner said yes to (an agent passes it only
+ * after the owner's explicit OK for that version in the conversation; AGENTS.md, hard rule 1).
+ * Every check runs either way. Nothing here publishes: only publish.yml does, once the `npm`
+ * environment's run is approved.
  */
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -32,12 +35,15 @@ const USAGE = `Usage: pnpm packages:release <command>
   setup              One-time: checks that every package exists on npm, and adds the trusted
                      publisher (${WORKFLOW}, environment ${ENVIRONMENT}) to each package that lacks it.
   prepare <version>  Opens the version pull request (such as 0.1.0 or 0.2.0-rc.1).
-  tag                After that pull request is merged: tags main v<version> and pushes the tag,
+  tag [--confirm v<version>]
+                     After that pull request is merged: tags main v<version> and pushes the tag,
                      which starts the publish workflow. Nothing is published yet.
-  approve            When the workflow waits for approval: shows it, asks, approves, watches it.
+  approve [--confirm v<version>]
+                     When the workflow waits for approval: shows it, asks, approves, follows it.
   status [version]   Each package's versions on npm, and whether <version> has provenance.
 
-setup, tag and approve are for a person, in a terminal; each asks before it acts.
+setup is for a person, in a terminal. tag and approve ask before they act; --confirm with the exact
+tag answers yes instead (agents: only after the owner's explicit OK for that version).
 See dev/release/README.md.`;
 
 class ReleaseError extends Error {}
@@ -140,6 +146,15 @@ export function refuseTagging(state: TagState): string[] {
   return problems;
 }
 
+/**
+ * Why `--confirm <given>` does not answer yes for `expected` (the tag about to be pushed or
+ * approved), or undefined when it does: it must be exactly that tag.
+ */
+export function refuseConfirm(given: string, expected: string): string | undefined {
+  if (given === expected) return undefined;
+  return `--confirm ${given} does not match ${expected}, the tag this would act on: nothing done. Pass --confirm ${expected} only if that is the version the owner said yes to.`;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Commands
 
@@ -189,12 +204,34 @@ function output(command: string, args: readonly string[]): string {
 function personOnly(command: string): void {
   if (process.env.CLAUDECODE !== undefined || process.env.CLAUDE_CODE_ENTRYPOINT !== undefined) {
     throw new ReleaseError(
-      `\`${command}\` is for a person: agents never add trusted publishers, push release tags or approve a publish. Ask the person to run \`pnpm packages:release ${command}\` in their terminal.`,
+      command === "setup"
+        ? "`setup` is for a person: it adds trusted publishers on npm, with 2FA. Ask the owner to run `pnpm packages:release setup` in their terminal."
+        : `\`${command}\` under an agent needs --confirm v<version>, the exact tag the owner said yes to in this conversation. Without that OK, ask the owner.`,
     );
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     throw new ReleaseError(`\`${command}\` asks before it acts: run it in a terminal.`);
   }
+}
+
+/**
+ * Whether to go ahead with `command` on `tag`: `--confirm` (checked against the tag) answers yes;
+ * otherwise a person in a terminal is asked.
+ */
+async function decide(
+  command: string,
+  tag: string,
+  confirmed: string | undefined,
+  question: string,
+): Promise<boolean> {
+  if (confirmed !== undefined) {
+    const refused = refuseConfirm(confirmed, tag);
+    if (refused !== undefined) throw new ReleaseError(refused);
+    console.log(`${question} yes (--confirm ${confirmed})`);
+    return true;
+  }
+  personOnly(command);
+  return confirm(question);
 }
 
 async function confirm(question: string): Promise<boolean> {
@@ -377,8 +414,8 @@ function checkConclusions(repository: string, sha: string): Record<string, strin
   return conclusions;
 }
 
-async function tag(): Promise<void> {
-  personOnly("tag");
+async function tag(confirmed: string | undefined): Promise<void> {
+  if (confirmed === undefined) personOnly("tag");
   const repository = launchwayRepository(ROOT);
   interactive("git", ["fetch", "--quiet", "origin", "main"]);
   const head = output("git", ["rev-parse", "HEAD"]);
@@ -410,9 +447,9 @@ async function tag(): Promise<void> {
   const subject = output("git", ["log", "-1", "--format=%s", head]);
   console.log(`Tag ${name} on ${head.slice(0, 7)} "${subject}" (main, CI green).`);
   console.log(
-    `Pushing it starts ${WORKFLOW}: checks, e2e, pack and scan, then it waits for your approval. Nothing is published before you approve.`,
+    `Pushing it starts ${WORKFLOW}: checks, e2e, pack and scan, then it waits for approval. Nothing is published before the approval.`,
   );
-  if (!(await confirm(`Create and push ${name}?`))) {
+  if (!(await decide("tag", name, confirmed, `Create and push ${name}?`))) {
     console.log("Nothing changed.");
     return;
   }
@@ -450,7 +487,7 @@ async function tag(): Promise<void> {
     `\nPushed ${name}. The publish workflow: ${url || `https://github.com/${repository}/actions/workflows/${WORKFLOW}`}`,
   );
   console.log(
-    "When verify and scan have passed (about as long as CI), run `pnpm packages:release approve`.",
+    `When verify and scan have passed (about as long as CI), run \`pnpm packages:release approve\` (or approve the run on GitHub).`,
   );
 }
 
@@ -461,8 +498,8 @@ interface WaitingRun {
   readonly url: string;
 }
 
-async function approve(): Promise<void> {
-  personOnly("approve");
+async function approve(confirmed: string | undefined): Promise<void> {
+  if (confirmed === undefined) personOnly("approve");
   const repository = launchwayRepository(ROOT);
   const waiting = JSON.parse(
     output("gh", [
@@ -531,7 +568,14 @@ async function approve(): Promise<void> {
   console.log(`verify and scan passed. It will publish ${names.length} packages at ${version}:`);
   for (const name of names) console.log(`  ${name}@${version}`);
   console.log("A published version can never be changed or published again.");
-  if (!(await confirm(`Approve publishing ${run.headBranch} to npm?`))) {
+  if (
+    !(await decide(
+      "approve",
+      run.headBranch,
+      confirmed,
+      `Approve publishing ${run.headBranch} to npm?`,
+    ))
+  ) {
     console.log("Not approved. The run keeps waiting (GitHub cancels it after 30 days).");
     return;
   }
@@ -548,19 +592,43 @@ async function approve(): Promise<void> {
     "-f",
     "comment=Approved with pnpm packages:release approve",
   ]);
-  console.log("Approved. Watching the publish job…");
-  const watched = spawnSync(
-    "gh",
-    ["run", "watch", String(run.databaseId), "--repo", repository, "--exit-status", "--compact"],
-    { cwd: ROOT, stdio: "inherit" },
-  );
+  console.log("Approved. Following the publish job…");
+  const conclusion = follow(repository, run.databaseId);
   console.log("");
   status(version);
-  if (watched.status !== 0) {
+  if (conclusion !== "success") {
     throw new ReleaseError(
       `The publish run failed: ${run.url}. Fix the cause (often a trusted publisher's settings) and use "Re-run failed jobs"; versions already published are skipped.`,
     );
   }
+}
+
+/** Polls a run until it completes (at most 45 minutes), printing each change; its conclusion. */
+function follow(repository: string, id: number): string {
+  let last = "";
+  for (let waited = 0; waited < 45 * 60; waited += 15) {
+    const run = JSON.parse(
+      output("gh", [
+        "run",
+        "view",
+        String(id),
+        "--repo",
+        repository,
+        "--json",
+        "status,conclusion,jobs",
+      ]),
+    ) as {
+      status: string;
+      conclusion: string;
+      jobs: { name: string; status: string; conclusion: string }[];
+    };
+    const line = run.jobs.map((job) => `${job.name}: ${job.conclusion || job.status}`).join(", ");
+    if (line !== last) console.log(`  ${line}`);
+    last = line;
+    if (run.status === "completed") return run.conclusion;
+    spawnSync("sleep", ["15"]);
+  }
+  return "still running after 45 minutes";
 }
 
 function status(version?: string): void {
@@ -597,15 +665,25 @@ function status(version?: string): void {
   }
 }
 
+/** `[]` → undefined, `["--confirm", "<tag>"]` → the tag; anything else → null (usage error). */
+function confirmArgs(rest: readonly string[]): string | undefined | null {
+  if (rest.length === 0) return undefined;
+  if (rest.length === 2 && rest[0] === "--confirm" && /^v\d/.test(rest[1] as string))
+    return rest[1] as string;
+  return null;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
   try {
     if (command === "setup" && rest.length === 0) await setup();
     else if (command === "prepare" && rest.length === 1 && !(rest[0] as string).startsWith("-"))
       prepare(rest[0] as string);
-    else if (command === "tag" && rest.length === 0) await tag();
-    else if (command === "approve" && rest.length === 0) await approve();
-    else if (command === "status" && rest.length <= 1) status(rest[0]);
+    else if ((command === "tag" || command === "approve") && confirmArgs(rest) !== null) {
+      const confirmed = confirmArgs(rest) ?? undefined;
+      if (command === "tag") await tag(confirmed);
+      else await approve(confirmed);
+    } else if (command === "status" && rest.length <= 1) status(rest[0]);
     else if (command === "--help" || command === "-h") console.log(USAGE);
     else {
       console.error(USAGE);

@@ -81,6 +81,10 @@ Option 3.
   packages (each must exist first) and, after the first publish, "disallow tokens" on each
   (`dev/release/README.md`). A new package needs the same before the release that adds it.
   Moving or renaming the repository means new trusted publishers.
+- An agent may push the tag and approve the run (`pnpm packages:release tag|approve --confirm
+  v<version>`) after the owner's explicit yes to that version in the conversation, so a release
+  can be done remotely. The approval is then made with the owner's GitHub login, so the owner's
+  yes in the conversation is the go; it must name the version.
 - The repository must be public before the first publish. GitHub environments with required
   reviewers are free for public repositories.
 - Changing to staged publishing later (option 4) is a change to one command and to each trusted
