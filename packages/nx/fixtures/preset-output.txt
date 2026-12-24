@@ -625,7 +625,7 @@ Run everything from the repository root.
 | `pnpm launchway update` | Brings in a newer Launchway: raises the `@launchway/*` versions and applies their changes to this repository's own files. Review the result in a pull request |
 | `pnpm lint` | Biome (TypeScript, JSON) and Ruff (Python) |
 | `pnpm typecheck` | `tsc` and Pyright |
-| `pnpm test [project]` | Vitest and pytest; `pnpm lint` and `pnpm typecheck` also take a project name |
+| `pnpm test [project]` | Vitest and pytest, run once (also in a terminal); `pnpm lint` and `pnpm typecheck` also take a project name. To re-run a TypeScript project's tests on every change, run `pnpm exec vitest` in its folder (watch mode) |
 | `pnpm format` | Rewrites files with Biome and Ruff formatting |
 | `pnpm account:bootstrap <account>`, `pnpm account:deploy <account>` | For a person only, from a laptop: agents never run them (hard rule 1). See `docs/launchway/accounts.md` |
 | `pnpm release:status [<sha>] [--json] [--profile <name>]` | How far a commit has got in every pipeline, ending with the environment every pipeline started for it has reached, so you know where a feature flag can be turned on. Read-only, devops account only: agents may run it |
@@ -3014,7 +3014,8 @@ def test_a_refused_token_starts_no_new_session_with_under_half_a_second_left(
     {
       "plugin": "@nx/vitest",
       "options": {
-        "testTargetName": "test"
+        "testTargetName": "test",
+        "testMode": "run"
       }
     },
     {

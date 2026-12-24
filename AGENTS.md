@@ -53,7 +53,7 @@ Run everything from the repository root.
 | `node dev/try-update.ts` | Tries `pnpm launchway update` between two locally published versions |
 | `pnpm packages:version <version>` | Sets every package to a new version, for the version pull request (`dev/release/README.md`) |
 | `pnpm packages:release status`, `pnpm packages:release prepare <version>` | Each package's versions on npm; opens the version pull request. `tag` and `approve` take `--confirm v<version>`, after the owner's yes to that version (hard rule 1); `setup` runs in the owner's terminal |
-| `pnpm lint`, `pnpm typecheck`, `pnpm test [project]` | Biome and Ruff; `tsc` and Pyright; Vitest and pytest |
+| `pnpm lint`, `pnpm typecheck`, `pnpm test [project]` | Biome and Ruff; `tsc` and Pyright; Vitest and pytest, run once (also in a terminal). To re-run a package's tests on every change, run `pnpm exec vitest` in its folder (watch mode) |
 | `pnpm format` | Rewrites files with Biome and Ruff formatting |
 
 To update the preset's snapshot after an intended change to what new repositories get:

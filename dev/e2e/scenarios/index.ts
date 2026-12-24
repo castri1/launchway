@@ -7,6 +7,7 @@ import { example } from "./example.ts";
 import { generators } from "./generators.ts";
 import { install } from "./install.ts";
 import { production } from "./production.ts";
+import { terminal } from "./terminal.ts";
 import { update } from "./update.ts";
 
 export const SCENARIOS: readonly Scenario[] = [
@@ -17,5 +18,6 @@ export const SCENARIOS: readonly Scenario[] = [
   allGenerators,
   update,
   example,
+  terminal,
   production,
 ];
