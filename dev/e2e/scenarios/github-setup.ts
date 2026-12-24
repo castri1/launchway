@@ -102,6 +102,8 @@ export const githubSetup: Scenario = {
     ctx.step("pnpm github:setup --dry-run, with a fake gh");
     const before = await ctx.run("git", ["status", "--porcelain"], { cwd: repo });
     const output = await ctx.run("pnpm", ["github:setup", "--dry-run"], { cwd: repo, env });
+    // Prose wraps at 80 columns: compare with its line breaks as spaces.
+    const flat = output.replace(/\s+/g, " ");
     for (const expected of [
       "1. Create the repository on GitHub and push",
       "2. Trust the repository's numeric IDs, if GitHub needs them",
@@ -111,7 +113,7 @@ export const githubSetup: Scenario = {
       "Dry run: nothing was changed.",
     ]) {
       assert(
-        output.includes(expected),
+        flat.includes(expected),
         `github:setup --dry-run didn't print ${expected}:\n${output}`,
       );
     }
