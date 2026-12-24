@@ -2,7 +2,8 @@
 /**
  * `launchway <command> …`: Launchway's command for a repository. `launchway new …` runs a
  * generator (the same as `pnpm new …`); `launchway update` brings a new Launchway version into
- * the repository (update/update.ts).
+ * the repository (update/update.ts); `launchway github setup` puts it on GitHub and protects
+ * main (github/setup.ts; `pnpm github:setup`).
  *
  * Each command runs as its own Node.js process (`node cli.ts …`, `node update/main.ts …`), so
  * that file is the main module, exactly as when it is run by path. `--help` needs no repository.
@@ -23,6 +24,10 @@ Commands:
       Raises every @launchway/* package to the latest version (or --to), installs it and runs
       its migrations, leaving the changes uncommitted for review. --dry-run shows what would
       change without touching the repository; \`launchway update --help\` explains more.
+  github setup [--dry-run] [--yes]
+      Puts the repository on GitHub and protects main (pnpm github:setup): creates it and
+      pushes, trusts its numeric IDs if GitHub needs them, and creates the ruleset for main,
+      asking before each step. \`launchway github setup --help\` explains more.
 
 Run it in the repository (the folder with pnpm-workspace.yaml and nx.json, or below it).`;
 
@@ -32,7 +37,11 @@ if (command === undefined || command === "--help" || command === "-h" || command
   (command === undefined ? console.error : console.log)(USAGE);
   process.exit(command === undefined ? 1 : 0);
 }
-const ENTRIES: Record<string, string> = { new: "../cli", update: "../update/main" };
+const ENTRIES: Record<string, string> = {
+  new: "../cli",
+  update: "../update/main",
+  github: "../github/main",
+};
 const target = Object.hasOwn(ENTRIES, command) ? ENTRIES[command] : undefined;
 if (target === undefined) {
   (help ? console.log : console.error)(
@@ -41,8 +50,9 @@ if (target === undefined) {
   process.exit(help ? 0 : 1);
 }
 // With `--help` or `-h` anywhere, each command shows its own help and does nothing else:
-// `update` gets only `--help`; `new` decides (a generator's options from Nx, or its usage).
-const forwarded = help && command === "update" ? ["--help"] : args;
+// `update` and `github` get only `--help`; `new` decides (a generator's options from Nx, or its
+// usage).
+const forwarded = help && (command === "update" || command === "github") ? ["--help"] : args;
 // .ts when run from the source (this repository), .js when installed from npm.
 const entry = fileURLToPath(new URL(`${target}${extname(import.meta.url)}`, import.meta.url));
 const result = spawnSync(process.execPath, [entry, ...forwarded], { stdio: "inherit" });

@@ -1,0 +1,635 @@
+/**
+ * `pnpm github:setup [--dry-run] [--yes]` (`launchway github setup`): puts a Launchway repository
+ * on GitHub and protects its `main`, with the GitHub CLI, in three steps:
+ *
+ * 1. **Create the repository and push**: `gh repo create <owner>/<repo> --private --source .
+ *    --push` when it doesn't exist; an empty one gets the remote and the push; one that already
+ *    has this code (origin points to it) is left alone.
+ * 2. **Trust its numeric IDs**: when GitHub signs the repository's OIDC tokens with the immutable
+ *    subject, writes `devops.github.ids` into platform/config/environments.ts, formats it,
+ *    commits and pushes, before `main` is protected (afterwards a push to main is refused).
+ * 3. **Protect main**: creates the ruleset named `main` (`MAIN_RULESET_JSON`); one that is
+ *    already there is compared, and updated only on a person's yes.
+ *
+ * Each step says what it does and asks first (`--yes` asks nothing; `--dry-run` runs only
+ * read-only `gh` and `git` calls and says what it would do). A step already done is skipped, so
+ * running it again is safe. It never calls AWS, never reads or prints a token (`gh auth status`'s
+ * output is not shown), never force-pushes and never deletes anything. Every command goes
+ * through `Run`, so the tests replace gh and git with a fake.
+ */
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { type GitHubRepository, MAIN_RULESET_JSON, MAIN_RULESET_WHY } from "@launchway/config";
+import { addGitHubIds, ENVIRONMENTS_FILE, type GitHubIds, idsEntry } from "./config-file.ts";
+import { rulesetDifferences } from "./ruleset.ts";
+import type { SetupUi } from "./ui.ts";
+
+export const USAGE = `Usage: pnpm github:setup [--dry-run] [--yes]
+       (the same as: pnpm exec launchway github setup)
+
+Puts this repository on GitHub and protects its main branch, with the GitHub CLI (gh), in
+three steps. The repository is devops.github in platform/config/environments.ts.
+
+  1. Create the repository and push: gh repo create <owner>/<repo> --private --source . --push,
+     when it doesn't exist yet. It is private; you can change that in its settings on GitHub.
+  2. Trust its numeric IDs: when GitHub signs its OIDC tokens with the immutable subject, the
+     pipelines' role must trust the IDs. Writes devops.github.ids in
+     platform/config/environments.ts, commits and pushes, before main is protected.
+  3. Protect main: creates the ruleset named main (changes only through pull requests a code
+     owner approves, no force push, no deletion).
+
+Each step says what it will do and asks first. A step already done is skipped, so it is safe
+to run again. It never calls AWS, never force-pushes and never deletes anything.
+
+Options:
+  --dry-run   Show what each step would do; run only read-only gh and git commands
+  --yes       Ask nothing (for scripts). A ruleset named main that differs from Launchway's is
+              shown and left as it is: only a person's yes updates it
+  --help, -h  Show this
+
+Needs gh, signed in (gh auth login). Exit codes: 0 done or nothing to do, 1 a step failed or is
+left to do by hand, 2 wrong usage or no terminal to ask on, 130 stopped with Ctrl+C.`;
+
+export class SetupUsageError extends Error {}
+
+export interface SetupOptions {
+  readonly dryRun: boolean;
+  readonly yes: boolean;
+}
+
+/** The options after `launchway github setup`, or "help". */
+export function parseSetupArgs(argv: readonly string[]): SetupOptions | "help" {
+  if (argv.some((arg) => arg === "--help" || arg === "-h")) return "help";
+  const [command, ...rest] = argv;
+  if (command !== "setup") {
+    throw new SetupUsageError(
+      command === undefined
+        ? "say what to do: launchway github setup"
+        : `unknown command "${command}": the one command is launchway github setup`,
+    );
+  }
+  let dryRun = false;
+  let yes = false;
+  for (const arg of rest) {
+    if (arg === "--dry-run") dryRun = true;
+    else if (arg === "--yes" || arg === "-y") yes = true;
+    else throw new SetupUsageError(`unknown option ${arg}`);
+  }
+  return { dryRun, yes };
+}
+
+/** Why it refuses to run without a terminal, `--yes` or `--dry-run`. */
+export const NO_TERMINAL =
+  "there is no terminal to ask on. Pass --yes to run every step without asking, or --dry-run to see what it would do.";
+
+export interface RunResult {
+  readonly status: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export interface RunOptions {
+  /** Written to the command's standard input. */
+  readonly input?: string;
+  /** Shows the command's output as it comes (a push), besides capturing it. */
+  readonly show?: boolean;
+}
+
+/** Runs a command in the repository's root, without a shell; 127 when it can't start. */
+export type Run = (
+  command: string,
+  args: readonly string[],
+  options?: RunOptions,
+) => Promise<RunResult>;
+
+export interface SetupDeps {
+  readonly root: string;
+  /** `devops.github` of the repository's config. */
+  readonly github: GitHubRepository;
+  readonly run: Run;
+  readonly ui: SetupUi;
+  /** Whether there is a terminal to ask on (stdin and stdout). */
+  readonly interactive: boolean;
+}
+
+export const IDS_COMMIT_MESSAGE = "Trust the repository's numeric IDs";
+
+const GH_MISSING =
+  "The GitHub CLI (gh) is not installed, or not on PATH. Install it from https://cli.github.com (on macOS: brew install gh), sign in with gh auth login, then run pnpm github:setup again.";
+
+const firstLine = (text: string) =>
+  text
+    .trim()
+    .split("\n")
+    .find((line) => line.trim() !== "")
+    ?.trim() ?? "";
+
+/** The command as a person would type it. */
+const commandLine = (command: string, args: readonly string[]) =>
+  [command, ...args]
+    .map((arg) => (/^[\w@%+=:,./<>-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`))
+    .join(" ");
+
+/** GitHub refused a feature of the owner's plan: rulesets on a private repository, on Free. */
+export const isPlanError = (stderr: string) =>
+  /Upgrade to GitHub Pro|make this repository public to enable/i.test(stderr);
+
+/** GitHub refused for lack of rights (it answers 404 for what an account may not see). */
+const isPermissionError = (stderr: string) =>
+  /HTTP 403|HTTP 404|Must have admin rights|Resource not accessible/i.test(stderr);
+
+/** The owner and name a git remote URL points to on github.com, lowercased; undefined if none. */
+export function remoteRepository(url: string): string | undefined {
+  const match = /github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return match === null ? undefined : `${match[1]}/${match[2]}`.toLowerCase();
+}
+
+/** What the steps found about the repository on GitHub. */
+interface Remote {
+  exists: boolean;
+  empty: boolean;
+  /** ADMIN, MAINTAIN, WRITE, TRIAGE or READ. */
+  permission: string;
+  url: string;
+  sshUrl: string;
+}
+
+/** The ruleset named main, when the repository has one. */
+interface MainRuleset {
+  readonly id: number;
+}
+
+const CAN_PUSH = ["ADMIN", "MAINTAIN", "WRITE"];
+
+/**
+ * Runs the three steps. Returns the exit code: 0 done (or nothing to do, or a step declined),
+ * 1 something failed or is left to do by hand, 2 no terminal to ask on.
+ */
+export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promise<number> {
+  const { ui, run, github } = deps;
+  if (!options.dryRun && !options.yes && !deps.interactive) {
+    ui.error(NO_TERMINAL);
+    return 2;
+  }
+  const name = `${github.owner}/${github.repo}`;
+  ui.intro(`pnpm github:setup: ${name}${options.dryRun ? " (dry run: nothing changes)" : ""}`);
+
+  const capture = run;
+  /** A command that changes something: shown, then run; false (with the error) when it fails. */
+  const change = async (command: string, args: readonly string[], runOptions: RunOptions = {}) => {
+    ui.info(`$ ${commandLine(command, args)}`);
+    const result = await run(command, args, { show: true, ...runOptions });
+    if (result.status !== 0) {
+      ui.error(
+        `${commandLine(command, args)} failed (exit code ${result.status})${firstLine(result.stderr) === "" ? "." : `: ${firstLine(result.stderr)}`}`,
+      );
+      return false;
+    }
+    return true;
+  };
+  /** Asks, unless --yes. */
+  const agree = async (question: string) => options.yes || ui.confirm(question, true);
+
+  // gh, signed in. `gh auth status` prints the account and a masked token: never shown.
+  if ((await capture("gh", ["--version"])).status !== 0) {
+    ui.error(GH_MISSING);
+    return 1;
+  }
+  if ((await capture("gh", ["auth", "status"])).status !== 0) {
+    ui.error(
+      "gh is not signed in to GitHub (gh auth status failed). Run gh auth login, then pnpm github:setup again.",
+    );
+    return 1;
+  }
+
+  // This folder's git state.
+  const branch = (await capture("git", ["branch", "--show-current"])).stdout.trim();
+  const head = await capture("git", ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  const committed = head.status === 0 && head.stdout.trim() !== "";
+  const originResult = await capture("git", ["remote", "get-url", "origin"]);
+  const origin = originResult.status === 0 ? originResult.stdout.trim() : undefined;
+  const originIsThis = () =>
+    origin !== undefined && remoteRepository(origin) === name.toLowerCase();
+
+  // The repository on GitHub.
+  const view = await capture("gh", [
+    "repo",
+    "view",
+    name,
+    "--json",
+    "isEmpty,viewerPermission,url,sshUrl",
+  ]);
+  const remote: Remote = { exists: false, empty: true, permission: "", url: "", sshUrl: "" };
+  if (view.status === 0) {
+    try {
+      const parsed = JSON.parse(view.stdout) as Record<string, unknown>;
+      remote.exists = true;
+      remote.empty = parsed.isEmpty === true;
+      remote.permission =
+        typeof parsed.viewerPermission === "string" ? parsed.viewerPermission : "";
+      remote.url = typeof parsed.url === "string" ? parsed.url : `https://github.com/${name}`;
+      remote.sshUrl = typeof parsed.sshUrl === "string" ? parsed.sshUrl : "";
+    } catch {
+      ui.error(`gh repo view ${name} didn't return JSON. Check gh with gh repo view ${name}.`);
+      return 1;
+    }
+  } else if (!/Could not resolve to a Repository/i.test(view.stderr)) {
+    ui.error(
+      `gh couldn't look up ${name}: ${firstLine(view.stderr) || `exit code ${view.status}`}. Check the network and gh auth status, then run it again.`,
+    );
+    return 1;
+  }
+
+  let problems = 0;
+  const skipped: string[] = [];
+
+  // 1. The repository and the push.
+  ui.step("1. Create the repository on GitHub and push");
+  ui.info(
+    `GitHub holds the code the pipelines build. This creates ${name} as a private repository from this folder and pushes main; you can make it public later in its settings on GitHub.`,
+  );
+  const needsMain = (): boolean => {
+    if (!committed) {
+      ui.error(
+        "There is no commit to push yet. Make the first commit (git add -A && git commit -m 'Initial commit'), then run pnpm github:setup again.",
+      );
+      return false;
+    }
+    if (branch !== "main") {
+      ui.error(
+        `This folder is on ${branch === "" ? "no branch" : `branch ${branch}`}, not main. Switch to main (git switch main), then run pnpm github:setup again.`,
+      );
+      return false;
+    }
+    return true;
+  };
+  const wrongOrigin = () =>
+    ui.error(
+      `The git remote origin points to ${origin}, not to ${name}. Fix origin (git remote set-url origin <url>) or devops.github in ${ENVIRONMENTS_FILE}, then run pnpm github:setup again.`,
+    );
+
+  if (origin !== undefined && !originIsThis()) {
+    wrongOrigin();
+    return 1;
+  }
+  if (remote.exists && !remote.empty && originIsThis()) {
+    ui.success(`Already done: ${name} is on GitHub, and origin points to it.`);
+  } else if (remote.exists && !remote.empty) {
+    // On GitHub with commits, but this folder has no origin: only add it when GitHub's main is
+    // this folder's main. Anything else would mean merging or overwriting history.
+    const remoteMain = await capture("git", ["ls-remote", remote.url, "refs/heads/main"]);
+    const remoteHead = remoteMain.stdout.trim().split(/\s+/)[0] ?? "";
+    if (remoteMain.status !== 0 || remoteHead === "" || remoteHead !== head.stdout.trim()) {
+      ui.error(
+        `${name} already exists on GitHub with commits that aren't this folder's main, so nothing is pushed (this never force-pushes). If this folder should be that repository, clone it instead; otherwise choose another name in devops.github in ${ENVIRONMENTS_FILE}.`,
+      );
+      return 1;
+    }
+    const add = ["remote", "add", "origin", await remoteUrl(remote, capture)];
+    if (options.dryRun) {
+      ui.info(`${name} already holds this folder's main. Would run: ${commandLine("git", add)}`);
+    } else if (await agree(`${name} already holds this folder's main. Add it as origin?`)) {
+      if (!(await change("git", add))) return 1;
+    } else {
+      skipped.push("1");
+    }
+  } else {
+    // Missing, or empty: create it (gh adds origin and pushes), or push to it.
+    if (!needsMain()) return 1;
+    if (remote.exists && !CAN_PUSH.includes(remote.permission)) {
+      ui.error(
+        `Your GitHub account can't push to ${name} (permission: ${remote.permission || "none"}). Ask an admin of ${github.owner} for write access (admin, to protect main).`,
+      );
+      return 1;
+    }
+    const commands: [string, string[]][] = remote.exists
+      ? [
+          ...(origin === undefined
+            ? [
+                ["git", ["remote", "add", "origin", await remoteUrl(remote, capture)]] as [
+                  string,
+                  string[],
+                ],
+              ]
+            : []),
+          ["git", ["push", "--set-upstream", "origin", "main"]],
+        ]
+      : originIsThis()
+        ? [
+            ["gh", ["repo", "create", name, "--private"]],
+            ["git", ["push", "--set-upstream", "origin", "main"]],
+          ]
+        : [["gh", ["repo", "create", name, "--private", "--source", ".", "--push"]]];
+    const what = remote.exists
+      ? `${name} exists on GitHub and is empty.`
+      : `${name} doesn't exist on GitHub yet.`;
+    if (options.dryRun) {
+      ui.block(
+        commands.map(([command, args]) => commandLine(command, args)),
+        `${what} Would run:`,
+      );
+    } else if (
+      await agree(
+        remote.exists
+          ? `${what} Push this folder's main to it?`
+          : `${what} Create it (private) and push main?`,
+      )
+    ) {
+      for (const [command, args] of commands) {
+        if (!(await change(command, args))) return 1;
+      }
+      ui.success(`${name} is on GitHub, with this folder's main.`);
+      if (!remote.exists) remote.permission = "ADMIN"; // Whoever creates a repository administers it.
+      remote.exists = true;
+      remote.empty = false;
+    } else {
+      skipped.push("1");
+    }
+  }
+
+  const onGitHub = remote.exists;
+  /** A step that needs the repository on GitHub, when it isn't there (yet). */
+  const later = (check: string, what: string) => {
+    if (options.dryRun) ui.block([check], `Would check ${what}, once ${name} exists on GitHub:`);
+    else ui.info(`Needs ${name} on GitHub first (step 1): run pnpm github:setup again once it is.`);
+  };
+
+  // The ruleset named main, if any: step 2 can't push to a protected main, and step 3 creates it.
+  let rulesets: { list: MainRuleset | undefined; error?: string } | undefined;
+  const mainRuleset = async () => {
+    if (rulesets !== undefined) return rulesets;
+    const listed = await capture("gh", ["api", `repos/${name}/rulesets`]);
+    if (listed.status !== 0) {
+      rulesets = { list: undefined, error: listed.stderr };
+      return rulesets;
+    }
+    try {
+      const all = JSON.parse(listed.stdout) as { id?: unknown; name?: unknown }[];
+      const found = all.find((ruleset) => ruleset.name === "main");
+      rulesets = {
+        list: found !== undefined && typeof found.id === "number" ? { id: found.id } : undefined,
+      };
+    } catch {
+      rulesets = { list: undefined, error: "gh api returned no JSON" };
+    }
+    return rulesets;
+  };
+
+  // 2. The numeric IDs.
+  ui.step("2. Trust the repository's numeric IDs, if GitHub needs them");
+  ui.info(
+    `The pipelines' role in AWS trusts GitHub's sign-in (OIDC) tokens for ${name}. When GitHub names the repository in them by its numeric IDs (the immutable subject), the IDs must be in devops.github.ids in ${ENVIRONMENTS_FILE}, committed before main is protected.`,
+  );
+  const subPath = `repos/${name}/actions/oidc/customization/sub`;
+  if (!onGitHub) {
+    later(`gh api ${subPath}`, "whether its tokens use the immutable subject");
+  } else {
+    const subject = await capture("gh", ["api", subPath]);
+    let immutable: boolean | undefined;
+    try {
+      if (subject.status === 0) {
+        immutable =
+          (JSON.parse(subject.stdout) as { use_immutable_subject?: unknown })
+            .use_immutable_subject === true;
+      }
+    } catch {
+      // Reported below.
+    }
+    if (immutable === undefined) {
+      ui.error(
+        `gh couldn't read ${name}'s OIDC settings (gh api ${subPath}: ${firstLine(subject.stderr) || "no JSON"}). Run the step again later, or check by hand: when use_immutable_subject is true, add the IDs as devops.github.ids.`,
+      );
+      problems++;
+    } else if (!immutable) {
+      if (github.ids === undefined) {
+        ui.success(
+          `Nothing to do: ${name}'s tokens name it by owner and name, so the role trusts it by name.`,
+        );
+      } else {
+        ui.warn(
+          `${ENVIRONMENTS_FILE} sets devops.github.ids, but ${name}'s tokens name it by owner and name (no immutable subject), so the pipelines' role wouldn't trust them. Remove ids from devops.github, in a pull request.`,
+        );
+        problems++;
+      }
+    } else {
+      const found = await capture("gh", [
+        "api",
+        `repos/${name}`,
+        "--jq",
+        "{owner: .owner.id, repo: .id}",
+      ]);
+      let ids: GitHubIds | undefined;
+      try {
+        const parsed = JSON.parse(found.stdout) as { owner?: unknown; repo?: unknown };
+        if (
+          found.status === 0 &&
+          typeof parsed.owner === "number" &&
+          typeof parsed.repo === "number"
+        ) {
+          ids = { owner: parsed.owner, repo: parsed.repo };
+        }
+      } catch {
+        // Reported below.
+      }
+      if (ids === undefined) {
+        ui.error(
+          `${name}'s tokens use the immutable subject, but gh couldn't read its IDs (${firstLine(found.stderr) || "no JSON"}). Look them up with: gh api repos/${name} --jq '{owner: .owner.id, repo: .id}'`,
+        );
+        problems++;
+      } else if (github.ids !== undefined) {
+        if (github.ids.owner === ids.owner && github.ids.repo === ids.repo) {
+          ui.success(
+            `Already done: ${ENVIRONMENTS_FILE} has ${name}'s IDs (owner ${ids.owner}, repository ${ids.repo}).`,
+          );
+        } else {
+          ui.error(
+            `${ENVIRONMENTS_FILE} has other IDs for ${name} (owner ${github.ids.owner}, repository ${github.ids.repo}) than GitHub (owner ${ids.owner}, repository ${ids.repo}). Correct devops.github.ids by hand, in a pull request.`,
+          );
+          problems++;
+        }
+      } else {
+        const outcome = await writeIds(ids);
+        if (outcome === "skipped") skipped.push("2");
+        if (outcome === "failed") problems++;
+      }
+    }
+  }
+
+  /** Writes the IDs, formats, commits and pushes (only commits on main, before protection). */
+  async function writeIds(ids: GitHubIds): Promise<"done" | "skipped" | "failed"> {
+    const file = path.join(deps.root, ENVIRONMENTS_FILE);
+    const byHand = `In ${ENVIRONMENTS_FILE}, write devops.github as ${idsEntry(github, ids)}, then commit it.`;
+    const edit = addGitHubIds(readFileSync(file, "utf8"), github, ids);
+    if (edit.status === "not-found") {
+      ui.error(
+        `${name}'s tokens use the immutable subject, but ${ENVIRONMENTS_FILE} has no single github: { owner, repo } entry for it to add the IDs to. ${byHand}`,
+      );
+      return "failed";
+    }
+    const dirty = await capture("git", ["status", "--porcelain", "--", ENVIRONMENTS_FILE]);
+    if (dirty.stdout.trim() !== "") {
+      ui.error(
+        `${ENVIRONMENTS_FILE} has changes that aren't committed, so the IDs weren't written. Commit or undo them, then run pnpm github:setup again. Or: ${byHand}`,
+      );
+      return "failed";
+    }
+    const protectedMain = (await mainRuleset()).list !== undefined;
+    const push = !protectedMain && branch === "main";
+    const what = `${name}'s tokens use the immutable subject: owner ${ids.owner}, repository ${ids.repo}.`;
+    const plan = push
+      ? `write them as devops.github.ids in ${ENVIRONMENTS_FILE}, format it, commit it ("${IDS_COMMIT_MESSAGE}") and push main`
+      : `write them as devops.github.ids in ${ENVIRONMENTS_FILE} and format it, without committing (${protectedMain ? "main is already protected: commit it in a pull request" : `this folder is on ${branch || "no branch"}, not main`})`;
+    if (options.dryRun) {
+      ui.info(`${what} Would ${plan}.`);
+      return "done";
+    }
+    if (!(await agree(`${what} ${plan[0]?.toUpperCase()}${plan.slice(1)}?`))) return "skipped";
+    writeFileSync(file, edit.text);
+    const format = await capture("pnpm", [
+      "exec",
+      "biome",
+      "check",
+      "--write",
+      "--linter-enabled=false",
+      ENVIRONMENTS_FILE,
+    ]);
+    if (format.status !== 0) {
+      ui.warn(`Biome couldn't format ${ENVIRONMENTS_FILE}; run pnpm format before committing.`);
+    }
+    ui.success(`Wrote devops.github.ids in ${ENVIRONMENTS_FILE}.`);
+    if (!push) {
+      ui.info(
+        protectedMain
+          ? "main is protected, so commit it on a branch and merge it through a pull request."
+          : "Commit it, and merge it into main.",
+      );
+      return "done";
+    }
+    if (!(await change("git", ["add", "--", ENVIRONMENTS_FILE]))) return "failed";
+    if (!(await change("git", ["commit", "-m", IDS_COMMIT_MESSAGE, "--", ENVIRONMENTS_FILE]))) {
+      ui.info("Fix what the commit reports (the git hook, git's name and email), then commit it.");
+      return "failed";
+    }
+    if (!(await change("git", ["push", "origin", "main"]))) return "failed";
+    ui.success("Committed and pushed: the pipelines' role will trust the repository's IDs.");
+    return "done";
+  }
+
+  // 3. The ruleset.
+  ui.step("3. Protect main");
+  ui.info(
+    `A ruleset named main lets changes reach main only through pull requests a code owner approves, with no force push and no deletion. ${MAIN_RULESET_WHY}`,
+  );
+  const create = ["api", "--method", "POST", `repos/${name}/rulesets`, "--input", "-"];
+  const body = MAIN_RULESET_JSON.split("\n");
+  const planHelp = () =>
+    ui.error(
+      `GitHub refused the ruleset: protecting a private repository's branches needs a paid plan (GitHub Pro, Team or Enterprise) for ${github.owner}. Either upgrade the plan, or make the repository public (Settings > General > Danger Zone) if its code may be public, then run pnpm github:setup again. Until then CODEOWNERS is only advisory, and any push to main starts the pipelines.`,
+    );
+  if (!onGitHub) {
+    later(`gh api repos/${name}/rulesets`, "for a ruleset named main");
+    if (options.dryRun) {
+      ui.block([commandLine("gh", create)], "Then, without one:");
+      ui.block(body, "with this body on its standard input:");
+    }
+  } else {
+    const found = await mainRuleset();
+    if (found.error !== undefined) {
+      if (isPlanError(found.error)) planHelp();
+      else
+        ui.error(
+          `gh couldn't list ${name}'s rulesets: ${firstLine(found.error)}. ${isPermissionError(found.error) ? `Protecting main needs admin rights on ${name}.` : "Run it again later."}`,
+        );
+      problems++;
+    } else if (found.list !== undefined) {
+      const id = found.list.id;
+      const current = await capture("gh", ["api", `repos/${name}/rulesets/${id}`]);
+      let differences: string[] | undefined;
+      try {
+        if (current.status === 0) differences = rulesetDifferences(JSON.parse(current.stdout));
+      } catch {
+        // Reported below.
+      }
+      if (differences === undefined) {
+        ui.error(
+          `gh couldn't read the ruleset main (gh api repos/${name}/rulesets/${id}: ${firstLine(current.stderr) || "no JSON"}).`,
+        );
+        problems++;
+      } else if (differences.length === 0) {
+        ui.success("Already done: the ruleset main is there, as Launchway sets it.");
+      } else {
+        ui.warn("The ruleset main is there, but it differs from Launchway's:");
+        ui.block(differences, "Differences");
+        const update = ["api", "--method", "PUT", `repos/${name}/rulesets/${id}`, "--input", "-"];
+        if (options.dryRun) {
+          ui.info(`Would ask whether to update it: ${commandLine("gh", update)}`);
+        } else if (options.yes) {
+          ui.info(
+            "Left as it is: --yes never changes a ruleset that is already there. Run pnpm github:setup without --yes to update it.",
+          );
+        } else if (await ui.confirm("Update it to Launchway's ruleset?", false)) {
+          const updated = await run("gh", update, { input: MAIN_RULESET_JSON });
+          if (updated.status === 0) ui.success("Updated the ruleset main.");
+          else {
+            if (isPlanError(updated.stderr)) planHelp();
+            else ui.error(`GitHub refused the update: ${firstLine(updated.stderr)}`);
+            problems++;
+          }
+        } else {
+          skipped.push("3");
+        }
+      }
+    } else if (remote.permission !== "ADMIN") {
+      ui.error(
+        `Protecting main needs admin rights on ${name}; your GitHub account has ${remote.permission || "no"} permission. Ask an admin to run pnpm github:setup.`,
+      );
+      problems++;
+    } else if (options.dryRun) {
+      ui.block([commandLine("gh", create)], `${name} has no ruleset named main. Would run:`);
+      ui.block(body, "with this body on its standard input:");
+    } else if (await agree(`Create the ruleset main on ${name}?`)) {
+      ui.info(`$ ${commandLine("gh", create)}`);
+      const created = await run("gh", create, { input: MAIN_RULESET_JSON });
+      if (created.status === 0) {
+        ui.success("main is protected.");
+      } else {
+        if (isPlanError(created.stderr)) planHelp();
+        else if (isPermissionError(created.stderr))
+          ui.error(
+            `GitHub refused the ruleset (${firstLine(created.stderr)}): protecting main needs admin rights on ${name}.`,
+          );
+        else ui.error(`GitHub refused the ruleset: ${firstLine(created.stderr)}`);
+        problems++;
+      }
+    } else {
+      skipped.push("3");
+    }
+  }
+
+  if (options.dryRun) {
+    ui.outro("Dry run: nothing was changed. Run pnpm github:setup to do the steps.");
+  } else if (problems > 0) {
+    ui.outro(
+      `Finished, with ${problems === 1 ? "one step" : `${problems} steps`} to do by hand: see above. Run pnpm github:setup again once fixed.`,
+    );
+  } else if (skipped.length > 0) {
+    ui.outro(
+      `Finished; skipped step ${skipped.join(" and ")}. Run pnpm github:setup again to do ${skipped.length === 1 ? "it" : "them"}.`,
+    );
+  } else {
+    ui.outro(
+      `${name} is set up on GitHub. Next: set up the AWS accounts (NEXT-STEPS.md, or docs/launchway/accounts.md).`,
+    );
+  }
+  return problems > 0 ? 1 : 0;
+}
+
+/** The URL to add as origin: the protocol gh is set to use (`gh config get git_protocol`). */
+async function remoteUrl(
+  remote: Remote,
+  capture: (command: string, args: readonly string[]) => Promise<RunResult>,
+): Promise<string> {
+  const protocol = await capture("gh", ["config", "get", "git_protocol"]);
+  if (protocol.stdout.trim() === "ssh" && remote.sshUrl !== "") return remote.sshUrl;
+  return `${remote.url}.git`;
+}

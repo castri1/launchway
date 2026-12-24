@@ -448,6 +448,9 @@ importers:
 
   packages/nx:
     dependencies:
+      '@clack/prompts':
+        specifier: 'catalog:'
+        version: 1.9.0
       '@launchway/config':
         specifier: 'catalog:'
         version: link:../config

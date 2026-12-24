@@ -9,6 +9,7 @@ const BIN = path.join(import.meta.dirname, "launchway.ts");
 const USAGE = /^Usage: launchway <command> \[options\]\n/;
 const NEW_USAGE = /^Usage:\n {2}pnpm new domain <domain>/;
 const UPDATE_HELP = /^Usage: launchway update /;
+const GITHUB_HELP = /^Usage: pnpm github:setup /;
 // Outside any repository: if help ever ran a command, it would fail instead of changing files.
 const OUTSIDE = mkdtempSync(path.join(tmpdir(), "launchway-help-"));
 afterAll(() => rmSync(OUTSIDE, { recursive: true, force: true }));
@@ -33,11 +34,21 @@ describe("launchway --help", () => {
     [["update", "--help"], UPDATE_HELP],
     [["update", "--to", "-h"], UPDATE_HELP],
     [["update", "--no-such-option", "--help"], UPDATE_HELP],
+    [["github", "--help"], GITHUB_HELP],
+    [["github", "setup", "-h"], GITHUB_HELP],
+    [["github", "setup", "--yes", "--help"], GITHUB_HELP],
   ] as const)("%j prints a help, exits 0 and runs nothing, outside a repository", (args, help) => {
     const result = run(...args);
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(help);
+  });
+
+  // No terminal in the tests: refused before it looks for a repository or calls gh.
+  it("github setup without a terminal, --yes or --dry-run refuses with exit code 2", () => {
+    const result = run("github", "setup");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Pass --yes to run every step without asking, or --dry-run");
   });
 
   it("without arguments prints the usage as an error", () => {

@@ -1,7 +1,7 @@
 {
   "name": "@launchway/nx",
   "version": "0.3.0",
-  "description": "Launchway's Nx plugin: the preset for new repositories (create-launchway), generators for a new domain, project or event (`pnpm new \u2026`), and `launchway update` with its migrations.",
+  "description": "Launchway's Nx plugin: the preset for new repositories (create-launchway), generators for a new domain, project or event (`pnpm new \u2026`), `launchway update` with its migrations, and `launchway github setup` (pnpm github:setup).",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -107,6 +107,7 @@
     }
   },
   "dependencies": {
+    "@clack/prompts": "catalog:",
     "@launchway/config": "catalog:"
   },
   "peerDependencies": {
