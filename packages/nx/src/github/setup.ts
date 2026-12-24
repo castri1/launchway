@@ -7,7 +7,9 @@
  *    has this code (origin points to it) is left alone.
  * 2. **Trust its numeric IDs**: when GitHub signs the repository's OIDC tokens with the immutable
  *    subject, writes `devops.github.ids` into platform/config/environments.ts, formats it,
- *    commits and pushes, before `main` is protected (afterwards a push to main is refused).
+ *    checks it by loading the config again, commits and pushes, before `main` is protected
+ *    (afterwards a push to main is refused). It pushes only when local main is GitHub's main
+ *    plus that commit.
  * 3. **Protect main**: creates the ruleset named `main` (`MAIN_RULESET_JSON`); one that is
  *    already there is compared, and updated only on a person's yes.
  *
@@ -110,6 +112,11 @@ export interface SetupDeps {
   readonly ui: SetupUi;
   /** Whether there is a terminal to ask on (stdin and stdout). */
   readonly interactive: boolean;
+  /**
+   * Loads the repository's config again, fresh (not from the module cache), and returns its
+   * `devops.github.ids`: step 2 checks what it wrote with it.
+   */
+  readonly readIds: () => Promise<GitHubIds | undefined>;
 }
 
 export const IDS_COMMIT_MESSAGE = "Trust the repository's numeric IDs";
@@ -210,6 +217,19 @@ interface MainRuleset {
 const CAN_PUSH = ["ADMIN", "MAINTAIN", "WRITE"];
 
 /**
+ * Lists the IDs of the repository's own rulesets named main, every page of them. Without
+ * includes_parents=false the list has the organization's rulesets too, which this mustn't
+ * compare or change.
+ */
+const RULESETS_LIST = (name: string): string[] => [
+  "api",
+  "--paginate",
+  `repos/${name}/rulesets?includes_parents=false&per_page=100`,
+  "--jq",
+  '.[] | select(.name == "main") | .id',
+];
+
+/**
  * Runs the three steps. Returns the exit code: 0 done (or nothing to do, or a step declined),
  * 1 something failed or is left to do by hand, 2 no terminal to ask on.
  */
@@ -238,14 +258,16 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
   /** Asks, unless --yes. */
   const agree = async (question: string) => options.yes || ui.confirm(question, true);
 
-  // gh, signed in. `gh auth status` prints the account and a masked token: never shown.
+  // gh, signed in to github.com (main.ts pins GH_HOST to it, so a GitHub Enterprise host set for
+  // other work can't send the steps elsewhere). `gh auth status` prints the account and a masked
+  // token: never shown.
   if ((await capture("gh", ["--version"])).status !== 0) {
     ui.error(GH_MISSING);
     return 1;
   }
-  if ((await capture("gh", ["auth", "status"])).status !== 0) {
+  if ((await capture("gh", ["auth", "status", "--hostname", "github.com"])).status !== 0) {
     ui.error(
-      "gh is not signed in to GitHub (gh auth status failed). Run gh auth login, then pnpm github:setup again.",
+      "gh is not signed in to github.com (gh auth status --hostname github.com failed). Run gh auth login --hostname github.com, then pnpm github:setup again.",
     );
     return 1;
   }
@@ -256,8 +278,19 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
   const committed = head.status === 0 && head.stdout.trim() !== "";
   const originResult = await capture("git", ["remote", "get-url", "origin"]);
   const origin = originResult.status === 0 ? originResult.stdout.trim() : undefined;
-  const originIsThis = () =>
-    origin !== undefined && remoteRepository(origin) === name.toLowerCase();
+  // `git push` uses origin's push URLs (pushurl), which can differ from the fetch URL: each of
+  // them must be the repository too.
+  const pushResult = await capture("git", ["remote", "get-url", "--push", "--all", "origin"]);
+  const pushUrls =
+    pushResult.status === 0
+      ? pushResult.stdout
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line !== "")
+      : [];
+  const isThis = (url: string) => remoteRepository(url) === name.toLowerCase();
+  const wrongPushUrl = pushUrls.find((url) => !isThis(url));
+  const originIsThis = () => origin !== undefined && isThis(origin) && wrongPushUrl === undefined;
   /** Whether `git push origin main` reaches the repository: origin is set to it. */
   let originReady = originIsThis();
 
@@ -315,7 +348,9 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
   };
   const wrongOrigin = () =>
     ui.error(
-      `The git remote origin points to ${shownRemote(origin ?? "")}, not to ${name}. Fix origin (git remote set-url origin <url>) or devops.github in ${ENVIRONMENTS_FILE}, then run pnpm github:setup again.`,
+      origin !== undefined && isThis(origin) && wrongPushUrl !== undefined
+        ? `The git remote origin fetches from ${name} but pushes to ${shownRemote(wrongPushUrl)}. Fix its push URL (git remote set-url --push origin <url>, or remove pushurl from .git/config), then run pnpm github:setup again.`
+        : `The git remote origin points to ${shownRemote(origin ?? "")}, not to ${name}. Fix origin (git remote set-url origin <url>) or devops.github in ${ENVIRONMENTS_FILE}, then run pnpm github:setup again.`,
     );
 
   if (origin !== undefined && !originIsThis()) {
@@ -377,9 +412,14 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
             ["git", ["push", "--set-upstream", "origin", "main"]],
           ]
         : [["gh", ["repo", "create", name, "--private", "--source", ".", "--push"]]];
+    const count = Number((await capture("git", ["rev-list", "--count", "HEAD"])).stdout.trim());
+    const pushed =
+      Number.isInteger(count) && count > 0
+        ? ` This pushes main's ${count === 1 ? "one commit" : `${count} commits`} (git log --oneline main).`
+        : "";
     const what = remote.exists
-      ? `${name} exists on GitHub and is empty.`
-      : `${name} doesn't exist on GitHub yet.`;
+      ? `${name} exists on GitHub and is empty.${pushed}`
+      : `${name} doesn't exist on GitHub yet.${pushed}`;
     if (options.dryRun) {
       ui.block(
         commands.map(([command, args]) => commandLine(command, args)),
@@ -416,19 +456,21 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
   let rulesets: { list: MainRuleset | undefined; error?: string } | undefined;
   const mainRuleset = async () => {
     if (rulesets !== undefined) return rulesets;
-    const listed = await capture("gh", ["api", `repos/${name}/rulesets`]);
+    const listed = await capture("gh", RULESETS_LIST(name));
     if (listed.status !== 0) {
       rulesets = { list: undefined, error: listed.stderr };
       return rulesets;
     }
-    try {
-      const all = JSON.parse(listed.stdout) as { id?: unknown; name?: unknown }[];
-      const found = all.find((ruleset) => ruleset.name === "main");
-      rulesets = {
-        list: found !== undefined && typeof found.id === "number" ? { id: found.id } : undefined,
-      };
-    } catch {
-      rulesets = { list: undefined, error: "gh api returned no JSON" };
+    // One ID per line, from every page; the repository's own rulesets only (no organization's).
+    const ids = listed.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    const id = Number(ids[0]);
+    if (ids.length > 0 && !(Number.isInteger(id) && /^\d+$/.test(ids[0] ?? ""))) {
+      rulesets = { list: undefined, error: "gh api returned no ruleset ID" };
+    } else {
+      rulesets = { list: ids.length === 0 ? undefined : { id } };
     }
     return rulesets;
   };
@@ -518,17 +560,54 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
         const outcome = await writeIds(ids);
         if (outcome === "skipped") skipped.push("2");
         if (outcome === "failed") problems++;
-        if (outcome !== "pushed" && !options.dryRun) idsPending = true;
+        // In a dry run too, so it says what the real run would do in step 3, with its exit code.
+        if (outcome !== "pushed") idsPending = true;
         if (outcome === "skipped") idsDeclined = true;
       }
     }
+  }
+
+  /**
+   * Whether this folder's main is exactly GitHub's main, so the push in step 2 sends the IDs
+   * commit and nothing else. When not, says which commits differ and what to do.
+   */
+  async function mainIsGitHubs(): Promise<boolean> {
+    const local = head.stdout.trim();
+    const ref = await capture("gh", [
+      "api",
+      `repos/${name}/git/ref/heads/main`,
+      "--jq",
+      ".object.sha",
+    ]);
+    const remoteHead = ref.stdout.trim();
+    if (ref.status !== 0 || remoteHead === "") {
+      ui.error(
+        `gh couldn't read main on GitHub (gh api repos/${name}/git/ref/heads/main: ${firstLine(ref.stderr) || "no SHA"}), so the IDs weren't written: the push could send more than the IDs commit. Run pnpm github:setup again later.`,
+      );
+      return false;
+    }
+    if (remoteHead === local) return true;
+    const extra = await capture("git", ["log", "--oneline", `${remoteHead}..main`]);
+    const lines = extra.stdout.split("\n").filter((line) => line.trim() !== "");
+    if (extra.status === 0 && lines.length > 0) {
+      ui.error(
+        `This folder's main has ${lines.length === 1 ? "a commit" : `${lines.length} commits`} that GitHub's main doesn't, so the IDs weren't written: pushing them would send ${lines.length === 1 ? "it" : "them"} too. Push ${lines.length === 1 ? "it" : "them"} yourself if ${lines.length === 1 ? "it belongs" : "they belong"} on main (git push origin main), or move ${lines.length === 1 ? "it" : "them"} to a branch (git branch <name>, then git reset --keep ${remoteHead.slice(0, 12)}), then run pnpm github:setup again.`,
+      );
+      ui.block(lines, `git log --oneline ${remoteHead.slice(0, 12)}..main`);
+    } else {
+      ui.error(
+        `GitHub's main (${remoteHead.slice(0, 12)}) has commits this folder's main doesn't, so the IDs weren't written. Bring them in (git pull --ff-only origin main), then run pnpm github:setup again.`,
+      );
+    }
+    return false;
   }
 
   /** Writes the IDs, formats, commits and pushes (only commits on main, before protection). */
   async function writeIds(ids: GitHubIds): Promise<"pushed" | "written" | "skipped" | "failed"> {
     const file = path.join(deps.root, ENVIRONMENTS_FILE);
     const byHand = `In ${ENVIRONMENTS_FILE}, write devops.github as ${idsEntry(github, ids)}, then commit it.`;
-    const edit = addGitHubIds(readFileSync(file, "utf8"), github, ids);
+    const original = readFileSync(file);
+    const edit = addGitHubIds(original.toString("utf8"), github, ids);
     if (edit.status === "not-found") {
       ui.error(
         `${name}'s tokens use the immutable subject, but ${ENVIRONMENTS_FILE} has no single github: { owner, repo } entry for it to add the IDs to. ${byHand}`,
@@ -544,6 +623,9 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
     }
     const protectedMain = (await mainRuleset()).list !== undefined;
     const push = !protectedMain && branch === "main" && originReady;
+    // `git push origin main` sends every commit of main that GitHub doesn't have: only push when
+    // that is the IDs commit alone, so local main must be GitHub's main now.
+    if (push && !(await mainIsGitHubs())) return "failed";
     const what = `${name}'s tokens use the immutable subject: owner ${ids.owner}, repository ${ids.repo}.`;
     const plan = push
       ? `write them as devops.github.ids in ${ENVIRONMENTS_FILE}, format it, commit it ("${IDS_COMMIT_MESSAGE}") and push main`
@@ -564,6 +646,21 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
     ]);
     if (format.status !== 0) {
       ui.warn(`Biome couldn't format ${ENVIRONMENTS_FILE}; run pnpm format before committing.`);
+    }
+    // Check the result the way the pipelines will read it: the config, loaded again.
+    let reloaded: GitHubIds | undefined;
+    let reloadError = "";
+    try {
+      reloaded = await deps.readIds();
+    } catch (error) {
+      reloadError = firstLine((error as Error).message);
+    }
+    if (reloaded?.owner !== ids.owner || reloaded?.repo !== ids.repo) {
+      writeFileSync(file, original);
+      ui.error(
+        `After writing the IDs, the config ${reloadError === "" ? `has ${reloaded === undefined ? "no devops.github.ids" : `other IDs (owner ${reloaded.owner}, repository ${reloaded.repo})`}` : `doesn't load (${reloadError})`}, so ${ENVIRONMENTS_FILE} was put back as it was and nothing was committed. ${byHand}`,
+      );
+      return "failed";
     }
     ui.success(`Wrote devops.github.ids in ${ENVIRONMENTS_FILE}.`);
     if (!push) {
@@ -596,7 +693,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
       `GitHub refused the ruleset: protecting a private repository's branches needs a paid plan (GitHub Pro, Team or Enterprise) for ${github.owner}. Either upgrade the plan, or make the repository public (Settings > General > Danger Zone) if its code may be public, then run pnpm github:setup again. Until then CODEOWNERS is only advisory, and any push to main starts the pipelines.`,
     );
   if (!onGitHub) {
-    later(`gh api repos/${name}/rulesets`, "for a ruleset named main");
+    later(commandLine("gh", RULESETS_LIST(name)), "for a ruleset named main");
     if (options.dryRun) {
       ui.block([commandLine("gh", create)], "Then, without one:");
       ui.block(body, "with this body on its standard input:");
@@ -663,7 +760,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
         skipped.push("3");
       } else {
         ui.warn(
-          `main is not protected: the IDs from step 2 must reach main first, since once main is protected they could only reach it through a pull request. ${next}`,
+          `${options.dryRun ? "Would wait, leaving main unprotected" : "main is not protected"}: the IDs from step 2 must reach main first, since once main is protected they could only reach it through a pull request. ${next}`,
         );
         problems++;
       }
@@ -704,7 +801,11 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
   }
 
   if (options.dryRun) {
-    ui.outro("Dry run: nothing was changed. Run pnpm github:setup to do the steps.");
+    ui.outro(
+      problems > 0
+        ? `Dry run: nothing was changed. The real run would leave ${problems === 1 ? "one step" : `${problems} steps`} to do by hand: see above.${unprotected()}`
+        : "Dry run: nothing was changed. Run pnpm github:setup to do the steps.",
+    );
   } else if (problems > 0) {
     ui.outro(
       `Finished, with ${problems === 1 ? "one step" : `${problems} steps`} to do by hand: see above.${unprotected()} Run pnpm github:setup again once fixed.`,

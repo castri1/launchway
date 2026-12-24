@@ -53,12 +53,10 @@
     ],
     "ask": [
       "mcp__plugin_aws-core_aws-mcp__aws___run_script",
-      "Bash(*github:setup*--yes*)",
-      "Bash(*github:setup* -y*)",
-      "Bash(*launchway github setup*--yes*)",
-      "Bash(*launchway github setup* -y*)",
-      "Bash(*nx/dist/github/main.js*--yes*)",
-      "Bash(*nx/dist/github/main.js* -y*)"
+      "Bash(*github*setup*)",
+      "Bash(*gh repo create*)",
+      "Bash(*gh api*--method*)",
+      "Bash(*gh api*-X*)"
     ]
   }
 }

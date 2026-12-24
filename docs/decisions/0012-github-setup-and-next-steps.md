@@ -56,9 +56,11 @@ and the same package's preset writes the file that documents it.
 - `NEXT-STEPS.md` repeats what `docs/launchway/accounts.md` says about the account setup, for
   this repository's accounts. Its tests in `@launchway/nx` and the preset's snapshot show every
   change to it, and the steps must change in both places together.
-- The command changes a GitHub repository, so agents run it only with `--dry-run` unless the
-  person says yes: the new repository's `AGENTS.md` says so, and its `.claude/settings.json`
-  asks before `pnpm github:setup --yes` (or `-y`, or the bin run directly).
+- The command changes a GitHub repository, so agents ask the person before running it at all:
+  the new repository's `AGENTS.md` says so, and its `.claude/settings.json` asks before any
+  command line with `github` and `setup` in it, `gh repo create`, and `gh api` with a method.
+  That asks for `--dry-run` too: narrower patterns (only `--yes`, `-y`) were easy to get around
+  with quoting, tabs or another way to start the bin, and one more question is cheap.
 
 ## Well-Architected pillar favoured
 

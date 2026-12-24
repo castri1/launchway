@@ -367,37 +367,47 @@ describe("the preset, with two environments", async () => {
     });
   });
 
-  it("asks before an agent runs pnpm github:setup for real, but not for --dry-run", () => {
+  it("asks before an agent runs pnpm github:setup in any form, or gh commands that change GitHub", () => {
     const settings = JSON.parse(read(tree, ".claude/settings.json")) as {
-      permissions: { ask: string[]; deny: string[] };
+      permissions: { allow?: string[]; ask: string[]; deny: string[] };
     };
-    /** A Bash rule as Claude Code reads it: `*` matches anything. */
+    /** A Bash rule as Claude Code reads it: `*` matches anything, line breaks included. */
     const matches = (rule: string, command: string) => {
       const pattern = /^Bash\((.*)\)$/.exec(rule)?.[1];
       if (pattern === undefined) return false;
       const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
-      return new RegExp(`^${escaped}$`).test(command);
+      return new RegExp(`^${escaped}$`, "s").test(command);
     };
     const asked = (command: string) =>
       settings.permissions.ask.some((rule) => matches(rule, command));
     for (const command of [
+      "pnpm github:setup",
+      "pnpm github:setup --dry-run",
       "pnpm github:setup --yes",
-      "pnpm github:setup -y",
-      "pnpm run github:setup --dry-run --yes",
-      "pnpm github:setup -- --yes",
+      'pnpm github:setup "-y"',
+      "pnpm github:setup\t-y",
+      "pnpm  github:setup  --yes",
+      "pnpm run github:setup -- --yes",
       "pnpm exec launchway github setup --yes",
-      "npx launchway github setup -y",
-      "node node_modules/@launchway/nx/dist/github/main.js setup --yes",
+      "pnpm exec launchway\tgithub\tsetup -y",
+      "node node_modules/@launchway/nx/dist/bin/launchway.js github setup --yes",
+      "node node_modules/@launchway/nx/dist/github/main.js setup -y",
+      "script -q /dev/null pnpm github:setup --yes",
+      "gh repo create acme/acme-platform --private --source . --push",
+      "gh api --method POST repos/acme/acme-platform/rulesets --input -",
+      "gh api -X PUT repos/acme/acme-platform/rulesets/7 --input -",
+      "gh api repos/acme/acme-platform/rulesets/7 -XDELETE",
     ]) {
       expect(asked(command), command).toBe(true);
     }
-    for (const command of [
-      "pnpm github:setup --dry-run",
-      "pnpm exec launchway github setup --help",
-    ]) {
+    // Reading stays unasked.
+    for (const command of ["gh api repos/acme/acme-platform/rulesets", "pnpm check"]) {
       expect(asked(command), command).toBe(false);
     }
-    // Asked, not denied: a person may say yes.
+    // Nothing allows them outright, and they are asked, not denied: a person may say yes.
+    expect(
+      (settings.permissions.allow ?? []).some((rule) => /github|gh (repo|api)/.test(rule)),
+    ).toBe(false);
     expect(settings.permissions.deny.some((rule) => rule.includes("github"))).toBe(false);
   });
 

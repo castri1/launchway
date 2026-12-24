@@ -29,8 +29,15 @@ interface World {
   immutable: boolean;
   /** "free": GitHub refuses rulesets on this private repository. */
   plan: "free" | "pro";
-  rulesets: { id: number; name: string; body: Record<string, unknown> }[];
+  /** `org`: an organization's ruleset, which the list shows unless includes_parents=false. */
+  rulesets: { id: number; name: string; body: Record<string, unknown>; org?: boolean }[];
   origin?: string;
+  /** origin's push URLs, when they differ from its URL. */
+  pushUrls?: string[];
+  /** How many commits this folder's main has. */
+  count: number;
+  /** The commits of local main that GitHub's main doesn't have (git log --oneline). */
+  ahead: string[];
   branch: string;
   head?: string;
   /** The SHA of main on GitHub, when it has commits. */
@@ -41,7 +48,7 @@ interface World {
 }
 
 function world(overrides: Partial<World> = {}): World {
-  return {
+  const state: World = {
     gh: true,
     signedIn: true,
     exists: false,
@@ -55,8 +62,13 @@ function world(overrides: Partial<World> = {}): World {
     dirtyConfig: false,
     commits: [],
     pushes: 0,
+    count: 3,
+    ahead: [],
     ...overrides,
   };
+  // A repository with commits holds this folder's main, unless the test says otherwise.
+  if (state.exists && !state.empty && !("remoteMain" in overrides)) state.remoteMain = state.head;
+  return state;
 }
 
 const ok = (stdout = ""): RunResult => ({ status: 0, stdout, stderr: "" });
@@ -74,7 +86,7 @@ function fakeRun(state: World, calls: string[]): Run {
     switch (true) {
       case line === "gh --version":
         return ok("gh version 2.80.0\n");
-      case line === "gh auth status":
+      case line === "gh auth status --hostname github.com":
         return state.signedIn
           ? ok("Logged in to github.com\n  Token: gho_****")
           : fail("not logged in");
@@ -86,6 +98,14 @@ function fakeRun(state: World, calls: string[]): Run {
         return state.origin === undefined
           ? fail("error: No such remote 'origin'", 2)
           : ok(`${state.origin}\n`);
+      case line === "git remote get-url --push --all origin":
+        return state.origin === undefined
+          ? fail("error: No such remote 'origin'", 2)
+          : ok(`${(state.pushUrls ?? [state.origin]).join("\n")}\n`);
+      case line === "git rev-list --count HEAD":
+        return ok(`${state.count}\n`);
+      case line === `git log --oneline ${state.remoteMain}..main`:
+        return ok(state.ahead.map((commit) => `${commit}\n`).join(""));
       case line.startsWith(`gh repo view ${NAME} --json`):
         return state.exists
           ? ok(
@@ -134,12 +154,22 @@ function fakeRun(state: World, calls: string[]): Run {
         );
       case line === `gh api repos/${NAME} --jq {owner: .owner.id, repo: .id}`:
         return ok(JSON.stringify(IDS));
-      case line === `gh api repos/${NAME}/rulesets`:
+      case line.startsWith(`gh api --paginate repos/${NAME}/rulesets?`): {
         if (state.plan === "free")
           return fail(
             "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
           );
-        return ok(JSON.stringify(state.rulesets.map(({ id, name }) => ({ id, name }))));
+        // gh runs the --jq filter on every page and prints its results, one per line.
+        expect(args).toEqual([
+          "api",
+          "--paginate",
+          `repos/${NAME}/rulesets?includes_parents=false&per_page=100`,
+          "--jq",
+          '.[] | select(.name == "main") | .id',
+        ]);
+        const own = state.rulesets.filter((ruleset) => !ruleset.org && ruleset.name === "main");
+        return ok(own.map(({ id }) => `${id}\n`).join(""));
+      }
       case line.startsWith(`gh api repos/${NAME}/rulesets/`): {
         const id = Number(line.split("/").at(-1));
         const found = state.rulesets.find((ruleset) => ruleset.id === id);
@@ -168,6 +198,7 @@ function fakeRun(state: World, calls: string[]): Run {
       case line === `git commit -m ${IDS_COMMIT_MESSAGE} -- ${ENVIRONMENTS_FILE}`:
         state.commits.push(IDS_COMMIT_MESSAGE);
         state.head = `commit-${state.commits.length}`;
+        state.count++;
         return ok();
       default:
         throw new Error(`unexpected command: ${line}`);
@@ -227,6 +258,8 @@ async function setup(
     answers?: boolean[];
     interactive?: boolean;
     ids?: typeof IDS;
+    /** What loading the config again gives; by default, the IDs the file now has. */
+    readIds?: () => Promise<typeof IDS | undefined>;
   } = {},
 ) {
   const root = repoRoot();
@@ -244,6 +277,14 @@ async function setup(
       run: fakeRun(state, calls),
       ui: recorded.ui,
       interactive: options.interactive ?? true,
+      readIds:
+        options.readIds ??
+        (async () => {
+          const found = /ids: \{ owner: (\d+), repo: (\d+) \}/.exec(
+            readFileSync(path.join(root, ENVIRONMENTS_FILE), "utf8"),
+          );
+          return found === null ? undefined : { owner: Number(found[1]), repo: Number(found[2]) };
+        }),
     },
   );
   const environments = readFileSync(path.join(root, ENVIRONMENTS_FILE), "utf8");
@@ -335,8 +376,10 @@ describe("pnpm github:setup", () => {
   it("says to run gh auth login when gh isn't signed in, and never shows gh auth status", async () => {
     const s = await setup(world({ signedIn: false }), { yes: true });
     expect(s.code).toBe(1);
-    expect(s.errors.join("\n")).toContain("Run gh auth login");
+    expect(s.errors.join("\n")).toContain("Run gh auth login --hostname github.com");
     expect(s.text()).not.toContain("Token");
+    // Signed in to github.com is what counts, not to another host gh knows.
+    expect(s.calls).toContain("gh auth status --hostname github.com");
   });
 
   it("creates a new repository, protects main, and asks before each step", async () => {
@@ -344,7 +387,7 @@ describe("pnpm github:setup", () => {
     const s = await setup(state, { answers: [true, true] });
     expect(s.code).toBe(0);
     expect(s.questions).toEqual([
-      `${NAME} doesn't exist on GitHub yet. Create it (private) and push main?`,
+      `${NAME} doesn't exist on GitHub yet. This pushes main's 3 commits (git log --oneline main). Create it (private) and push main?`,
       `Create the ruleset main on ${NAME}?`,
     ]);
     expect(s.writes).toEqual([
@@ -457,6 +500,27 @@ describe("pnpm github:setup", () => {
     expect(s.writes).toEqual([]);
   });
 
+  it("stops when origin fetches from the repository but pushes elsewhere", async () => {
+    const state = world({
+      exists: true,
+      empty: false,
+      immutable: true,
+      origin: `https://github.com/${NAME}.git`,
+      pushUrls: [
+        `https://github.com/${NAME}.git`,
+        "https://me:ghp_secret123@github.com/someone/else.git",
+      ],
+    });
+    const s = await setup(state, { yes: true });
+    expect(s.code).toBe(1);
+    expect(s.writes).toEqual([]);
+    expect(s.environments).toBe(ENVIRONMENTS);
+    expect(s.errors.join("\n")).toContain(
+      `fetches from ${NAME} but pushes to github.com/someone/else`,
+    );
+    expect(s.text()).not.toContain("ghp_secret123");
+  });
+
   it("never shows the credentials in an origin URL", async () => {
     const s = await setup(world({ origin: "https://me:ghp_secret123@github.example/acme/x.git" }), {
       yes: true,
@@ -507,6 +571,93 @@ describe("pnpm github:setup", () => {
       `  // This repository's OIDC tokens use GitHub's immutable subject, with these IDs.\n  github: { owner: "acme", repo: "acme-platform", ids: { owner: 1111, repo: 2222 } },\n`,
     );
     expect(s.environments).not.toContain("If GitHub signs");
+  });
+
+  it("pushes the IDs only when local main is GitHub's main: lists the extra commits and stops", async () => {
+    const state = world({
+      immutable: true,
+      exists: true,
+      empty: false,
+      origin: `https://github.com/${NAME}.git`,
+      remoteMain: "abc000",
+      ahead: ["abc123 Add a thing", "abc122 Try something"],
+    });
+    const s = await setup(state, { yes: true });
+    expect(s.code).toBe(1);
+    expect(s.writes).toEqual([]);
+    expect(state.commits).toEqual([]);
+    expect(s.environments).toBe(ENVIRONMENTS);
+    expect(s.text()).toContain("This folder's main has 2 commits that GitHub's main doesn't");
+    expect(s.text()).toContain(
+      "git log --oneline abc000..main\nabc123 Add a thing\nabc122 Try something",
+    );
+    expect(s.text()).toContain("git reset --keep abc000");
+    // And main stays unprotected, so the IDs can still reach it.
+    expect(state.rulesets).toEqual([]);
+    expect(s.text()).not.toContain("is set up on GitHub");
+  });
+
+  it("stops before writing the IDs when GitHub's main has commits this folder lacks", async () => {
+    const state = world({
+      immutable: true,
+      exists: true,
+      empty: false,
+      origin: `https://github.com/${NAME}.git`,
+      remoteMain: "fff999",
+    });
+    const s = await setup(state, { yes: true });
+    expect(s.code).toBe(1);
+    expect(s.writes).toEqual([]);
+    expect(s.errors.join("\n")).toContain("git pull --ff-only origin main");
+  });
+
+  it("puts environments.ts back and commits nothing when the config doesn't load the IDs", async () => {
+    for (const readIds of [
+      async () => ({ owner: 1111, repo: 9999 }),
+      async () => undefined,
+      async () => {
+        throw new Error("SyntaxError: Unexpected token");
+      },
+    ]) {
+      const state = world({
+        immutable: true,
+        exists: true,
+        empty: false,
+        origin: `https://github.com/${NAME}.git`,
+      });
+      const s = await setup(state, { yes: true, readIds });
+      expect(s.code).toBe(1);
+      expect(s.environments).toBe(ENVIRONMENTS);
+      expect(s.writes).toEqual([
+        `pnpm exec biome check --write --linter-enabled=false ${ENVIRONMENTS_FILE}`,
+      ]);
+      expect(state.commits).toEqual([]);
+      expect(state.rulesets).toEqual([]);
+      const errors = s.errors.join("\n");
+      expect(errors).toContain("was put back as it was and nothing was committed");
+      expect(errors).toContain("ids: { owner: 1111, repo: 2222 }");
+    }
+  });
+
+  it("compares and updates only the repository's own ruleset main, not an organization's", async () => {
+    const state = world({
+      exists: true,
+      empty: false,
+      origin: `https://github.com/${NAME}.git`,
+      rulesets: [
+        { id: 3, name: "main", body: { enforcement: "evaluate" }, org: true },
+        { id: 5, name: "releases", body: {} },
+      ],
+    });
+    const s = await setup(state, { yes: true });
+    expect(s.code).toBe(0);
+    expect(s.calls).toContain(
+      `gh api --paginate repos/${NAME}/rulesets?includes_parents=false&per_page=100 --jq .[] | select(.name == "main") | .id`,
+    );
+    expect(s.writes).toEqual([`gh api --method POST repos/${NAME}/rulesets --input -`]);
+    expect(state.rulesets.find((ruleset) => ruleset.org)?.body).toEqual({
+      enforcement: "evaluate",
+    });
   });
 
   it("says the IDs are there when the config already has them", async () => {
@@ -657,6 +808,28 @@ describe("pnpm github:setup", () => {
       );
       expect(s.text()).toContain(
         `${NAME} has no ruleset named main. Would run:\ngh api --method POST repos/${NAME}/rulesets --input -\nwith this body on its standard input:\n{`,
+      );
+    });
+
+    it("holds back step 3 like the real run, with its exit code, on a branch other than main", async () => {
+      const existing = () =>
+        world({
+          immutable: true,
+          exists: true,
+          empty: false,
+          origin: `https://github.com/${NAME}.git`,
+          branch: "add-thing",
+        });
+      const dry = await setup(existing(), { dryRun: true, interactive: false });
+      const real = await setup(existing(), { yes: true });
+      expect(dry.code).toBe(1);
+      expect(dry.code).toBe(real.code);
+      expect(dry.writes).toEqual([]);
+      expect(dry.environments).toBe(ENVIRONMENTS);
+      expect(dry.text()).toContain("WARN Would wait, leaving main unprotected");
+      expect(dry.text()).not.toContain("has no ruleset named main. Would run");
+      expect(dry.text()).toContain(
+        "END Dry run: nothing was changed. The real run would leave one step to do by hand: see above. main is not protected yet.",
       );
     });
   });

@@ -37,9 +37,12 @@ export function assertShortEnding(output: string): void {
 /** A `gh` that knows only what the dry run asks, and says the repository doesn't exist. */
 const FAKE_GH = `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_GH_LOG"
+if [ "$GH_HOST" != "github.com" ]; then
+  echo "e2e fake gh: GH_HOST is $GH_HOST, not github.com" >&2; exit 1
+fi
 case "$*" in
   "--version") echo "gh version 0.0.0 (e2e fake)" ;;
-  "auth status") echo "Logged in to github.com (e2e fake)" ;;
+  "auth status --hostname github.com") echo "Logged in to github.com (e2e fake)" ;;
   "repo view ${REPOSITORY} --json "*)
     echo "GraphQL: Could not resolve to a Repository with the name '${REPOSITORY}'. (repository)" >&2
     exit 1 ;;
@@ -81,7 +84,12 @@ export const githubSetup: Scenario = {
     chmodSync(path.join(bin, "gh"), 0o755);
     const log = path.join(ctx.dir, "gh-calls.log");
     writeFileSync(log, "");
-    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`, FAKE_GH_LOG: log };
+    // A GH_HOST for another GitHub: github:setup must still talk to github.com only.
+    const env = {
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+      FAKE_GH_LOG: log,
+      GH_HOST: "ghe.example.com",
+    };
 
     ctx.step("pnpm github:setup without a terminal refuses");
     await ctx.runFailing(
@@ -99,6 +107,7 @@ export const githubSetup: Scenario = {
       "2. Trust the repository's numeric IDs, if GitHub needs them",
       "3. Protect main",
       `gh repo create ${REPOSITORY} --private --source . --push`,
+      "This pushes main's one commit",
       "Dry run: nothing was changed.",
     ]) {
       assert(

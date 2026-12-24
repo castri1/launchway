@@ -45,7 +45,9 @@ when already done:
    holds this folder's `main` gets only the remote; anything else is left alone.
 2. **Trust its numeric IDs**: when the repository's OIDC tokens use GitHub's immutable subject,
    writes `devops.github.ids` (only that entry of the file changes), formats the file with Biome,
-   commits it ("Trust the repository's numeric IDs") and pushes, before `main` is protected.
+   checks them by loading the config again (or puts the file back), commits it ("Trust the
+   repository's numeric IDs") and pushes, before `main` is protected; only when local `main` is
+   GitHub's `main` plus that commit.
 3. **Protect `main`**: creates the ruleset `main` from `MAIN_RULESET_JSON` (`@launchway/config`).
    An existing one is compared; it is updated only on a person's yes, never with `--yes`
    (which reports the difference as a step left to do, exit code 1). A
@@ -53,7 +55,7 @@ when already done:
    HTTP 403.
 
 `--dry-run` runs only read-only `gh` and `git` commands; `--yes` asks nothing; without a
-terminal one of them is required (exit code 2). It never calls AWS, never shows
+terminal one of them is required (exit code 2). It talks only to github.com, never calls AWS, never shows
 `gh auth status`'s output, never force-pushes and never deletes. Every command goes through an
 injected runner, so the tests (`src/github/setup.test.ts`) use a fake `gh` and `git`. Why it
 lives here: decision 0012.
