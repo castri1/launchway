@@ -34,8 +34,10 @@ published. CI runs it on every change except one that only touches Markdown file
    any). The real working tree is never touched; the worktree is removed at the end.
 3. **Scenarios** (`scenarios/`): each runs in its own folder, then a summary prints each one's
    outcome and time. The exit code is 1 if anything failed.
-4. **Clean-up**: Verdaccio and every command are stopped (process groups, also on Ctrl-C), the
-   worktree is removed, and the work folder is removed after a success (kept after a failure).
+4. **Clean-up**: Verdaccio and every command are stopped (process groups, also on Ctrl-C; for a
+   command that times out, also its descendants in other sessions, such as the processes in a
+   pseudo-terminal), the worktree is removed, and the work folder is removed after a success
+   (kept after a failure).
 
 The versions are prereleases of 0.0.1, not 0.0.0: `0.0.0-…` sorts below 0.0.0, and
 `nx migrate` reads such a version as 0.0.0, so it would not see an update between two of them.

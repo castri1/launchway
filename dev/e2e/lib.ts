@@ -2,7 +2,7 @@
  * What the parts of `pnpm e2e` share: running commands (logged, killable), the isolated
  * environment every scenario command gets, and the scenario types.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -135,14 +135,56 @@ export function runCleanups(): void {
   }
 }
 
-/** Kills a child started with `detached: true` and everything it started (its process group). */
-export function killGroup(child: ChildProcess, signal: NodeJS.Signals = "SIGKILL"): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+/**
+ * The processes `pid` started, and the ones they started, from `ps`. That includes processes in
+ * a session of their own, such as the ones in a pseudo-terminal (`script`, Nx's task terminals),
+ * which a signal to the process group misses.
+ */
+export function descendants(pid: number): number[] {
+  const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
+  if (ps.status !== 0) return [];
+  const children = new Map<number, number[]>();
+  for (const line of ps.stdout.split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child === undefined || parent === undefined || Number.isNaN(child + parent)) continue;
+    children.set(parent, [...(children.get(parent) ?? []), child]);
+  }
+  const found: number[] = [];
+  const queue = [pid];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (const child of children.get(next) ?? []) {
+      found.push(child);
+      queue.push(child);
+    }
+  }
+  return found;
+}
+
+/** Sends `signal` to each process, ignoring the ones already gone. */
+export function signalAll(pids: readonly number[], signal: NodeJS.Signals): void {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/**
+ * Kills a child started with `detached: true` and everything it started: its process group, and
+ * the descendants in other sessions. Returns those descendants, for a later SIGKILL.
+ */
+export function killGroup(child: ChildProcess, signal: NodeJS.Signals = "SIGKILL"): number[] {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return [];
+  const tree = descendants(child.pid);
   try {
     process.kill(-child.pid, signal);
   } catch {
     // Already gone.
   }
+  signalAll(tree, signal);
+  return tree;
 }
 
 // --- Commands ------------------------------------------------------------------------------------
@@ -188,8 +230,11 @@ export function runCommand(
     const timer = setTimeout(
       () => {
         timedOut = true;
-        killGroup(child, "SIGTERM");
-        setTimeout(() => killGroup(child), 5000).unref();
+        const tree = killGroup(child, "SIGTERM");
+        setTimeout(() => {
+          killGroup(child);
+          signalAll(tree, "SIGKILL");
+        }, 5000).unref();
       },
       options.timeout ?? 30 * 60_000,
     );

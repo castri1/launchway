@@ -44,7 +44,7 @@ const HINT =
   'If the log shows Vitest\'s "Waiting for file changes", a test target runs Vitest in watch mode: the @nx/vitest plugin in nx.json needs "testMode": "run" (the 0.3.1 migration run-vitest-once adds it).';
 
 /** Minutes: far more than the commands take, even on a cold CI runner. */
-const CHECK_TIMEOUT = 15 * 60_000;
+const CHECK_TIMEOUT = 10 * 60_000;
 const TEST_TIMEOUT = 5 * 60_000;
 
 async function finishes(
