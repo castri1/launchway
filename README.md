@@ -37,6 +37,7 @@
 npx create-launchway my-platform    # asks what it needs, shows the costs, writes ./my-platform
 cd my-platform
 pnpm check                          # lint, types, tests, synth with cdk-nag, repository checks
+pnpm github:setup                   # creates the GitHub repository, pushes, protects main
 ```
 
 <p align="center">
@@ -47,8 +48,10 @@ pnpm check                          # lint, types, tests, synth with cdk-nag, re
 or your own ordered list), which one is production and which others need an approval, the AWS account of devops and of each environment (picked from the
 profiles in `~/.aws/config`, or left for later), the region, the GitHub repository, the code
 owners, where alerts go and the monthly budgets. It prints what each account costs and asks
-before it writes anything. Then it prints the next steps: push, protect `main`, and have a person
-set up the accounts from a laptop.
+before it writes anything. It ends with five short next steps; every one of them, with the
+commands for your accounts, is in the new repository's `NEXT-STEPS.md` (delete it once they are
+done). `pnpm github:setup` puts the repository on GitHub and protects `main`, asking before each
+step; then a person sets up the accounts from a laptop.
 
 | Flag | What it does |
 |---|---|
@@ -63,8 +66,8 @@ set up the accounts from a laptop.
 **You need** Node.js 26 or later, [pnpm](https://pnpm.io/installation),
 [uv](https://docs.astral.sh/uv/), git, the [AWS CLI](https://aws.amazon.com/cli/) with an IAM
 Identity Center (SSO) profile in `~/.aws/config` for each account you already have, and
-[gitleaks](https://github.com/gitleaks/gitleaks) for the pre-commit hook. The [GitHub CLI](https://cli.github.com/) is optional: it lets
-`create-launchway` check the GitHub repository.
+[gitleaks](https://github.com/gitleaks/gitleaks) for the pre-commit hook. The [GitHub CLI](https://cli.github.com/) lets
+`create-launchway` check the GitHub repository, and `pnpm github:setup` create and protect it.
 
 > [!NOTE]
 > Launchway is at version 0.x. Repositories it creates have been deployed for real to a devops
