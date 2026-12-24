@@ -247,7 +247,9 @@ async function main(): Promise<number> {
             env: commandEnv,
             timeout: options.timeout,
           });
-          if (result.code !== 0) {
+          // A command that timed out never passed, whatever its exit code: util-linux `script`
+          // exits 0 when the timeout's SIGTERM stops it.
+          if (result.code !== 0 || result.timedOut) {
             throw new Failure(
               `\`${describeCommand(command, args)}\` ${
                 result.timedOut ? "timed out" : `exited ${result.code ?? result.signal}`
@@ -265,7 +267,7 @@ async function main(): Promise<number> {
             timeout: options.timeout,
           });
           const shown = describeCommand(command, args);
-          if (result.code === 0) {
+          if (result.code === 0 && !result.timedOut) {
             throw new Failure(
               `expected \`${shown}\` to fail, but it passed:\n${tail(result.output)}`,
             );
