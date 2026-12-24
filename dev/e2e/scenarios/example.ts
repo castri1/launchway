@@ -167,5 +167,7 @@ export const example: Scenario = {
 
     ctx.step("pnpm check in the new repository");
     await ctx.run("pnpm", ["check"], { cwd: repo });
+    // The `terminal` scenario runs its commands again, as a person would.
+    ctx.shared.set("example.repo", repo);
   },
 };

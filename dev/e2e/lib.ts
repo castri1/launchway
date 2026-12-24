@@ -2,7 +2,7 @@
  * What the parts of `pnpm e2e` share: running commands (logged, killable), the isolated
  * environment every scenario command gets, and the scenario types.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -135,14 +135,76 @@ export function runCleanups(): void {
   }
 }
 
-/** Kills a child started with `detached: true` and everything it started (its process group). */
-export function killGroup(child: ChildProcess, signal: NodeJS.Signals = "SIGKILL"): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+/** A process as `ps` saw it: its PID and when it started, which together say it is the same one. */
+export interface ProcessId {
+  readonly pid: number;
+  readonly started: string;
+}
+
+/** Every process from `ps`: PID, parent PID and start time (`lstart`, to the second). */
+function processes(): { pid: number; parent: number; started: string }[] {
+  const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,lstart="], { encoding: "utf8" });
+  if (ps.status !== 0) return [];
+  return ps.stdout.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (match === null) return [];
+    return [{ pid: Number(match[1]), parent: Number(match[2]), started: match[3] as string }];
+  });
+}
+
+/**
+ * The processes `pid` started, and the ones they started. That includes processes in a session
+ * of their own, such as the ones in a pseudo-terminal (`script`, Nx's task terminals), which a
+ * signal to the process group misses.
+ */
+export function descendants(pid: number): ProcessId[] {
+  const all = processes();
+  const children = new Map<number, ProcessId[]>();
+  for (const { pid: child, parent, started } of all) {
+    children.set(parent, [...(children.get(parent) ?? []), { pid: child, started }]);
+  }
+  const found: ProcessId[] = [];
+  const queue = [pid];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (const child of children.get(next) ?? []) {
+      found.push(child);
+      queue.push(child.pid);
+    }
+  }
+  return found;
+}
+
+/**
+ * Sends `signal` to each process that is still the one recorded: a PID that now belongs to a
+ * process with another start time was reused, and is left alone.
+ */
+export function signalAll(recorded: readonly ProcessId[], signal: NodeJS.Signals): void {
+  if (recorded.length === 0) return;
+  const now = new Map(processes().map((p) => [p.pid, p.started]));
+  for (const { pid, started } of recorded) {
+    if (now.get(pid) !== started) continue;
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/**
+ * Kills a child started with `detached: true` and everything it started: its process group, and
+ * the descendants in other sessions. Returns those descendants, for a later SIGKILL.
+ */
+export function killGroup(child: ChildProcess, signal: NodeJS.Signals = "SIGKILL"): ProcessId[] {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return [];
+  const tree = descendants(child.pid);
   try {
     process.kill(-child.pid, signal);
   } catch {
     // Already gone.
   }
+  signalAll(tree, signal);
+  return tree;
 }
 
 // --- Commands ------------------------------------------------------------------------------------
@@ -188,8 +250,12 @@ export function runCommand(
     const timer = setTimeout(
       () => {
         timedOut = true;
-        killGroup(child, "SIGTERM");
-        setTimeout(() => killGroup(child), 5000).unref();
+        const tree = killGroup(child, "SIGTERM");
+        // Only the processes recorded now that are still the same ones (PID and start time).
+        setTimeout(() => {
+          killGroup(child);
+          signalAll(tree, "SIGKILL");
+        }, 5000).unref();
       },
       options.timeout ?? 30 * 60_000,
     );

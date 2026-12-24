@@ -108,6 +108,8 @@ A small script (`@launchway/repo-checks`) checks these rules in CI by reading th
 
 **Nx** sits on top. It knows which projects depend on which, runs tasks only where needed, caches results and generates new projects.
 
+Tests run once and exit, also in a terminal: the `test` targets Nx infers from each `vitest.config.ts` run `vitest run` (`"testMode": "run"` in `nx.json`), because plain `vitest` watches for changes whenever it has a terminal, and `pnpm test` and `pnpm check` would never finish. To re-run a project's tests on every change, run `pnpm exec vitest` in its folder (watch mode).
+
 Configuration lives once, at the root. Two small files are still needed per package: a `tsconfig.json` that extends the base, and a `pyproject.toml` that lists dependencies.
 
 Known limits:

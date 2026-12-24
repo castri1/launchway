@@ -34,8 +34,10 @@ published. CI runs it on every change except one that only touches Markdown file
    any). The real working tree is never touched; the worktree is removed at the end.
 3. **Scenarios** (`scenarios/`): each runs in its own folder, then a summary prints each one's
    outcome and time. The exit code is 1 if anything failed.
-4. **Clean-up**: Verdaccio and every command are stopped (process groups, also on Ctrl-C), the
-   worktree is removed, and the work folder is removed after a success (kept after a failure).
+4. **Clean-up**: Verdaccio and every command are stopped (process groups, also on Ctrl-C; for a
+   command that times out, also its descendants in other sessions, such as the processes in a
+   pseudo-terminal), the worktree is removed, and the work folder is removed after a success
+   (kept after a failure).
 
 The versions are prereleases of 0.0.1, not 0.0.0: `0.0.0-…` sorts below 0.0.0, and
 `nx migrate` reads such a version as 0.0.0, so it would not see an update between two of them.
@@ -52,6 +54,7 @@ The versions are prereleases of 0.0.1, not 0.0.0: `0.0.0-…` sorts below 0.0.0,
 | `all-generators` | create-launchway, preset (after `create`) | In a clone of that repository, every generator combination (a domain, an event, api and worker in TypeScript and Python, a worker on another domain's event, dry runs) and the failures they must report, then `pnpm knowledge` and `pnpm check`. |
 | `update` | update, create-launchway, preset (after `create`) | Publishes `….2` with a fixture migration that writes `.launchway/e2e-update.txt`; in the `create` repository `pnpm launchway update --to <v2> --dry-run` writes nothing, the update moves the catalog, installs the new version, runs the migration and removes `migrations.json`, `pnpm check` passes, and once that is committed, a second update reports it is up to date and changes nothing. |
 | `example` | create-launchway, preset | `create-launchway --example` adds `domains/orders`. With the packages installed from the registry, the knowledge catalog gives every suppression a `declaredAt` that doesn't depend on the machine, and Launchway's Python libraries (`libs/py`) import and pass their tests. Then a `suppress()` call added to a stack file is declared there in the catalog, `launchway-flags` added to the Python worker is in its synthesized bundle, and `pnpm check` passes. |
+| `terminal` | create-launchway, preset (after `example`) | In that repository, run as a person would in a terminal: in a pseudo-terminal (`script`), without `CI` or the variables by which Vitest detects a CI service or an AI agent, and uncached. First it checks that Vitest would watch by default there; then `pnpm check` and `pnpm test @platform/config` must exit (Vitest's watch mode made them wait forever in 0.1.0 to 0.3.0), and `pnpm exec vitest` in `platform/config` must still watch, for a person who wants it. |
 | `production` | create-launchway, preset | `create-launchway --environments dev,staging,sandbox,prod --approval staging` writes `production: true` and `approvalBefore: true` on prod, `approvalBefore: true` on staging and neither on sandbox, the repository's own test pins them, and `pnpm check` passes. |
 
 The fast ones (`install`, `generators`) take about 25 seconds together, registry and publish
@@ -83,7 +86,8 @@ Nothing in a scenario can reach AWS or a real registry account:
   `AWS_EC2_METADATA_DISABLED=true`; and `AWS_ENDPOINT_URL=http://127.0.0.1:9`, so even an
   unexpected AWS call goes nowhere. Every other `AWS_*` variable, and any token (`NPM_TOKEN`,
   `GITHUB_TOKEN`, …), is removed; a command whose environment still has one is refused.
-- `pnpm_config_registry` and `npm_config_registry` point at the local registry, and `CI=true`.
+- `pnpm_config_registry` and `npm_config_registry` point at the local registry, and `CI=true`
+  (except in the `terminal` scenario, which removes it to run commands as a person would).
 - pnpm's store and uv's cache and Pythons are this machine's, so installs stay fast.
 
 Only this run can publish to the registry, and it talks only to its own registry:
