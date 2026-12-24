@@ -212,8 +212,8 @@ group with one month of retention for every Lambda function, CDK's own included.
 
 ## Commands for a person: `account:bootstrap` and `account:deploy`
 
-Run from the repository root, on a clean `main` equal to `origin/main`. Agents and CI never run
-them (AGENTS.md, hard rule 1). The code is in `node_modules/@launchway/accounts/scripts/`; `account.ts` is the entry point.
+Run from the repository root, on a clean `main` equal to `origin/main`, so the repository must
+be on GitHub first (`pnpm github:setup`). Agents and CI never run them (AGENTS.md, hard rule 1). The code is in `node_modules/@launchway/accounts/scripts/`; `account.ts` is the entry point.
 
 | Command | What it does |
 |---|---|

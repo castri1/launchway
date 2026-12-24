@@ -15,6 +15,7 @@
     "check:templates": "launchway-check templates",
     "account:bootstrap": "launchway-account bootstrap",
     "account:deploy": "launchway-account deploy",
+    "github:setup": "launchway github setup",
     "knowledge": "launchway-knowledge",
     "new": "launchway new",
     "launchway": "launchway",

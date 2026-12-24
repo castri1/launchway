@@ -5,6 +5,7 @@ import { create } from "./create.ts";
 import { dryRuns } from "./dry-runs.ts";
 import { example } from "./example.ts";
 import { generators } from "./generators.ts";
+import { githubSetup } from "./github-setup.ts";
 import { install } from "./install.ts";
 import { production } from "./production.ts";
 import { terminal } from "./terminal.ts";
@@ -15,6 +16,7 @@ export const SCENARIOS: readonly Scenario[] = [
   generators,
   dryRuns,
   create,
+  githubSetup,
   allGenerators,
   update,
   example,

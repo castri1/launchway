@@ -1,7 +1,8 @@
 /**
  * The GitHub setting every Launchway repository needs and can't hold in its own files: the
- * ruleset that protects `main`. create-launchway prints the command, and a new repository's
- * README repeats it, so both come from here.
+ * ruleset that protects `main`. `pnpm github:setup` (`launchway github setup`, in @launchway/nx)
+ * creates it, and a new repository's NEXT-STEPS.md shows the command to create it by hand, so
+ * both come from here.
  */
 
 /**

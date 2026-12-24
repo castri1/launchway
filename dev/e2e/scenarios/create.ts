@@ -14,6 +14,7 @@ import {
   prepareForCheck,
   stageAll,
 } from "./common.ts";
+import { assertShortEnding } from "./github-setup.ts";
 
 export const create: Scenario = {
   name: "create",
@@ -21,7 +22,8 @@ export const create: Scenario = {
   needs: ["create-launchway", "preset"],
   async run(ctx) {
     ctx.step("npx create-launchway e2e-repo --yes …");
-    await ctx.run("npx", npxCreate(ctx, "e2e-repo", ["--yes", ...createFlags()]));
+    const output = await ctx.run("npx", npxCreate(ctx, "e2e-repo", ["--yes", ...createFlags()]));
+    assertShortEnding(output);
     const repo = path.join(ctx.dir, "e2e-repo");
     assert(existsSync(path.join(repo, "pnpm-workspace.yaml")), `${repo} is not a repository.`);
 

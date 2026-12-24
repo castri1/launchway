@@ -72,8 +72,8 @@ function ownFiles(folder: string): string[] {
 
 /**
  * Catalog entries and devDependencies only this repository has: Launchway's own development
- * (verdaccio), and what only create-launchway uses, which runs before a repository exists
- * (@clack/prompts).
+ * (verdaccio), and what only Launchway's packages use (@clack/prompts, for create-launchway and
+ * `launchway github setup`), which a new repository gets through them, never on its own.
  */
 const DEV_ONLY: readonly string[] = ["verdaccio", "@clack/prompts"];
 

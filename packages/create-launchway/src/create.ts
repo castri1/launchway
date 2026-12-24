@@ -7,7 +7,7 @@
  */
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type LaunchwayAnswers, MAIN_RULESET_WHY, mainRulesetCommand } from "@launchway/config";
+import type { LaunchwayAnswers } from "@launchway/config";
 import type { CommandRunner } from "@launchway/platform-shared";
 import { CONFIG_FILE, shownPath } from "./summary.ts";
 import type { Ui } from "./ui.ts";
@@ -204,10 +204,8 @@ export interface CreateDeps {
 }
 
 export interface CreateResult {
-  /** Whether the first commit was made; false when git has no identity. */
+  /** Whether the first commit was made; false when git has no identity (the next steps say how). */
   readonly committed: boolean;
-  /** How to make the first commit, when it wasn't made. */
-  readonly commitHelp: readonly string[];
 }
 
 /** The last lines of a program's output, for a failure. */
@@ -346,15 +344,7 @@ export async function executePlan(plan: Plan, deps: CreateDeps): Promise<CreateR
   ) {
     ui.warn("No first commit: git doesn't know who you are (user.name and user.email).");
     run.clean();
-    return {
-      committed: false,
-      commitHelp: [
-        "Set your name and email, then make the first commit:",
-        `  git config --global user.name "Your Name"`,
-        `  git config --global user.email "you@example.com"`,
-        `  cd ${where} && ${plan.commit.map(commandLine).join(" && ")}`,
-      ],
-    };
+    return { committed: false };
   }
   const commit = async () => {
     for (const command of plan.commit) {
@@ -368,66 +358,69 @@ export async function executePlan(plan: Plan, deps: CreateDeps): Promise<CreateR
     failed: "The first commit failed",
   });
   run.clean();
-  return { committed: true, commitHelp: [] };
+  return { committed: true };
+}
+
+/** The file of the new repository (written by the preset) with every next step in full. */
+export const NEXT_STEPS_FILE = "NEXT-STEPS.md";
+
+/** The width the next steps fit in: they are printed after the frame, to copy from. */
+const NEXT_STEPS_WIDTH = 80;
+
+/**
+ * The numbered steps, `  1. label  command`, with the commands lined up after the longest label;
+ * a step whose line wouldn't fit gets its command on the next line.
+ */
+function rows(first: number, steps: readonly (readonly [string, string])[]): string[] {
+  const width = Math.max(...steps.map(([label]) => label.length));
+  return steps.flatMap(([label, command], i) => {
+    const start = `  ${first + i}. ${label}`;
+    const line = `  ${first + i}. ${label.padEnd(width)}  ${command}`;
+    return line.length <= NEXT_STEPS_WIDTH ? [line] : [start, `       ${command}`];
+  });
 }
 
 /**
- * What to do after the repository exists: check it, put it on GitHub, fill in what was left for
- * later, set up the accounts, add a project. Plain lines, printed after the frame so the commands
- * copy cleanly.
+ * What to do after the repository exists, in a few lines of at most 80 columns: check it, make
+ * the first commit if git couldn't, put it on GitHub, check the config, set up the accounts, add
+ * a project. Each step in full is in the repository's NEXT-STEPS.md, which the preset writes.
+ * Plain lines, printed after the frame so the commands copy cleanly.
  */
-export function nextSteps(answers: LaunchwayAnswers, target: string, cwd: string): string[] {
+export function nextSteps(
+  answers: LaunchwayAnswers,
+  target: string,
+  cwd: string,
+  commit: { readonly committed: boolean; readonly message: string },
+): string[] {
   const relative = path.relative(cwd, target) || ".";
   const later = [
     ...(answers.devops.account === undefined ? ["devops"] : []),
     ...answers.environments.filter((env) => env.account === undefined).map((env) => env.name),
   ];
-  const accounts = ["devops", ...answers.environments.map((env) => env.name)];
-  const { owner, repo } = answers.github;
+  const file = relative === "." ? NEXT_STEPS_FILE : `${relative}/${NEXT_STEPS_FILE}`;
+  const header = `Next steps (the details are in ${file}):`;
+  const commands = (committed: boolean): [string, string][] => [
+    ["Run the checks:", committed ? `cd ${relative} && pnpm check` : "pnpm check"],
+    ["Put it on GitHub, protect main:", "pnpm github:setup"],
+    later.length > 0
+      ? ["Fill in the IDs left for later:", `${CONFIG_FILE} (${later.join(", ")})`]
+      : ["Check the accounts and emails:", CONFIG_FILE],
+    ["Set up AWS, once, from a laptop:", `see ${NEXT_STEPS_FILE}`],
+    ["Add a domain and a project:", "pnpm new domain <name>"],
+  ];
   return [
-    "Next steps:",
-    "",
-    "  Go to the repository and run its checks (they pass on a new repository):",
-    `       cd ${relative}`,
-    "       pnpm check",
-    "",
-    "  1. Put the code on GitHub:",
-    `       gh repo create ${owner}/${repo} --private --source . --push`,
-    ...(answers.github.ids === undefined
-      ? [
-          "     If its OIDC tokens use GitHub's immutable subject, the pipelines' role",
-          "     must trust its numeric IDs. Check (use_immutable_subject: true):",
-          `       gh api repos/${owner}/${repo}/actions/oidc/customization/sub`,
-          "     If so, add them as devops.github.ids in platform/config/environments.ts,",
-          "     commit and push, before protecting main. The IDs:",
-          `       gh api repos/${owner}/${repo} --jq '{owner: .owner.id, repo: .id}'`,
-          "     Otherwise nothing is needed: the role trusts the repository by name.",
-        ]
-      : []),
-    "     Then protect main: changes only through pull requests a code owner",
-    "     approves, no force push, no deletion.",
-    ...wrapWords(MAIN_RULESET_WHY, 72).map((line) => `     ${line}`),
-    // The closing EOF must start its line.
-    ...mainRulesetCommand(owner, repo).map((line) => (line === "EOF" ? line : `       ${line}`)),
-    ...(later.length > 0
-      ? [
-          ...wrapWords(
-            `Fill in the account IDs left for later (${later.join(", ")}) in ${CONFIG_FILE}, in a pull request. Pipelines and the account setup refuse placeholder IDs.`,
-            72,
-          ).map((line, i) => `${i === 0 ? "  2. " : "     "}${line}`),
-        ]
-      : [`  2. Check the accounts and emails in ${CONFIG_FILE}.`]),
-    "  3. Set up the AWS accounts, devops first. A person does this once, from a",
-    "     laptop signed in to AWS (see platform/accounts/README.md):",
-    ...accounts.map(
-      (account) => `       pnpm account:bootstrap ${account} && pnpm account:deploy ${account}`,
-    ),
-    ...wrapWords(
-      `     When devops deploys, approve its GitHub connection in the AWS console before confirming the pipelines. AWS emails each alerts address once: confirm it. After an environment's first deploy, set its accountSetupVersion to 1 in ${CONFIG_FILE}, in a pull request.`,
-      78,
-    ),
-    "  4. Add a domain and a project:",
-    "       pnpm new domain <domain>",
-    "       pnpm new project <domain> <name> --kind api --lang ts",
+    header.length <= NEXT_STEPS_WIDTH
+      ? header
+      : `Next steps (the details are in ${NEXT_STEPS_FILE}, in the new repository):`,
+    ...(commit.committed
+      ? rows(1, commands(true))
+      : [
+          "  1. Make the first commit, once git knows who you are:",
+          `       git config --global user.name "Your Name"`,
+          `       git config --global user.email "you@example.com"`,
+          `       cd ${relative}`,
+          `       git add -A && git commit -m ${JSON.stringify(commit.message)}`,
+          ...rows(2, commands(false)),
+        ]),
   ];
 }

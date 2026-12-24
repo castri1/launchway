@@ -6,8 +6,8 @@
  * A new repository is Launchway's own repository without the orders example, without
  * Launchway's sources (`packages/`, `dev/`) and without its history, with the answers' values:
  * the files come from `files/` (templates.ts: every file in its final form, with the answers'
- * tokens filled in), Launchway's documents (docs.ts) and `root-files.ts` and `environments.ts`
- * (rendered from the answers). With `example: true` the domain, event and project generators
+ * tokens filled in), Launchway's documents (docs.ts) and `root-files.ts`, `next-steps.ts` and
+ * `environments.ts` (rendered from the answers). With `example: true` the domain, event and project generators
  * add the orders example. After the files are written (never on `--dry-run`), the callback
  * installs, locks, formats and writes the knowledge catalog, so the
  * repository passes `pnpm check` from its first commit.
@@ -28,6 +28,7 @@ import projectGenerator from "../project/generator.ts";
 import { runStep, type Step } from "../shared/tasks.ts";
 import { loadDocs } from "./docs.ts";
 import { renderEnvironments, renderEnvironmentsTest } from "./environments.ts";
+import { NEXT_STEPS_FILE, nextStepsDoc } from "./next-steps.ts";
 import { overridesBlock, readme } from "./root-files.ts";
 import { fillTokens, readTemplates } from "./templates.ts";
 
@@ -90,6 +91,7 @@ export function loadSources(): PresetSources {
 /** The files rendered in code from the answers, which neither source may hold. */
 export const RENDERED_FILES: readonly string[] = [
   "README.md",
+  NEXT_STEPS_FILE,
   "platform/config/environments.ts",
   "platform/config/environments.test.ts",
 ];
@@ -114,6 +116,7 @@ export function presetFiles(
     }
   }
   files.set("README.md", readme(answers, config));
+  files.set(NEXT_STEPS_FILE, nextStepsDoc(answers, config));
   files.set("platform/config/environments.ts", renderEnvironments(config));
   files.set("platform/config/environments.test.ts", renderEnvironmentsTest(config));
   return new Map([...files].sort(([a], [b]) => a.localeCompare(b)));
@@ -181,7 +184,7 @@ const FINISH: Step[] = [
 
 const NEXT = [
   "Commit everything: `git add -A && git commit -m 'Create the repository with Launchway'`.",
-  'Follow "First steps" in README.md: push to GitHub, then set up the devops account and each environment.',
+  "Follow NEXT-STEPS.md: put the repository on GitHub with `pnpm github:setup`, then set up the devops account and each environment.",
   "Run `pnpm check` before every pull request.",
 ];
 

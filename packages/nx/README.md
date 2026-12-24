@@ -31,6 +31,35 @@ In a repository created with Launchway, `pnpm launchway update [--to <version>] 
 version's migrations, which patch the files the repository owns; the changes stay uncommitted for
 review. How it works, and how to write a migration: [MIGRATIONS.md](MIGRATIONS.md).
 
+## Setting up GitHub
+
+In a new repository, `pnpm github:setup [--dry-run] [--yes]` (the package's bin:
+`launchway github setup`, `src/github/`) puts the repository named in `devops.github` of
+`platform/config/environments.ts` on GitHub and protects its `main`, with the GitHub CLI
+(`gh`, signed in). It finds the repository from the current folder and loads its config like
+the other commands, then does three steps, each explained and confirmed first, each skipped
+when already done:
+
+1. **Create the repository and push**: `gh repo create <owner>/<repo> --private --source .
+   --push` when it doesn't exist; an empty one gets the remote and the push; one that already
+   holds this folder's `main` gets only the remote; anything else is left alone.
+2. **Trust its numeric IDs**: when the repository's OIDC tokens use GitHub's immutable subject,
+   writes `devops.github.ids` (only that entry of the file changes), formats the file with Biome,
+   checks them by loading the config again (or puts the file back), commits it ("Trust the
+   repository's numeric IDs") and pushes, before `main` is protected; only when local `main` is
+   GitHub's `main` plus that commit.
+3. **Protect `main`**: creates the ruleset `main` from `MAIN_RULESET_JSON` (`@launchway/config`).
+   An existing one is compared; it is updated only on a person's yes, never with `--yes`
+   (which reports the difference as a step left to do, exit code 1). A
+   GitHub plan that refuses rulesets on a private repository is explained, not shown as an
+   HTTP 403.
+
+`--dry-run` runs only read-only `gh` and `git` commands; `--yes` asks nothing; without a
+terminal one of them is required (exit code 2). It talks only to github.com, never calls AWS, never shows
+`gh auth status`'s output, never force-pushes and never deletes. Every command goes through an
+injected runner, so the tests (`src/github/setup.test.ts`) use a fake `gh` and `git`. Why it
+lives here: decision 0012.
+
 ## What each generator writes
 
 | Generator | Creates | Also changes |
@@ -71,9 +100,10 @@ and `@launchway/nx`). The answers are `LaunchwayAnswers` from `@launchway/config
 - **Launchway's design and decisions** (`src/preset/docs.ts`): `docs/design.md` (without the
   example's details, the phases, the resolved questions and what has been tested) and every
   decision record from 0002, into `docs/launchway/`.
-- **Files from the answers** (`src/preset/root-files.ts`, `src/preset/environments.ts`):
-  `README.md` (the first steps) and `platform/config/environments.ts`, rendered from
-  `configFromAnswers()`, with its test.
+- **Files from the answers** (`src/preset/root-files.ts`, `src/preset/next-steps.ts`,
+  `src/preset/environments.ts`): `README.md` (the first steps), `NEXT-STEPS.md` (every step to
+  the first deploy, with the repository's accounts and commands; deleted once done) and
+  `platform/config/environments.ts`, rendered from `configFromAnswers()`, with its test.
 - With `example: true`, the orders example through the `domain`, `event` and `project`
   generators.
 
@@ -104,17 +134,21 @@ generators.json            the generators, for Nx: the compiled code in dist/ (N
                            source in src/ when the plugin is in the workspace, not node_modules)
 src/cli.ts                 pnpm new → nx g
 src/bin/launchway.ts       the `launchway` bin: `launchway new …` runs src/cli.ts,
-                           `launchway update …` runs src/update/main.ts
+                           `launchway update …` runs src/update/main.ts, `launchway github …`
+                           runs src/github/main.ts
 src/update/                launchway update: raises every @launchway/* package and runs the
                            migrations (MIGRATIONS.md)
+src/github/                launchway github setup (pnpm github:setup): the repository on GitHub,
+                           its numeric IDs, the ruleset for main
 src/migrations/            helpers for the migrations, and the migrations, by version
 migrations.json            the migrations, for Nx (nx-migrations in package.json)
 src/<generator>/           generator.ts, schema.json, tests, files/ (EJS templates, *.template)
 src/preset/                the preset: files/ (the templates, *.template, with {{tokens}}),
-                           templates.ts, docs.ts (Launchway's docs/), root-files.ts and
-                           environments.ts (from the answers)
+                           templates.ts, docs.ts (Launchway's docs/), root-files.ts,
+                           next-steps.ts and environments.ts (from the answers)
 fixtures/preset-output.txt the preset's output for fixed answers (templates.test.ts)
-src/shared/                names, the files every generator updates, events, post-write steps
+src/shared/                names, the files every generator updates, events, post-write steps,
+                           prose wrapping for rendered Markdown
 ```
 
 ## Tests

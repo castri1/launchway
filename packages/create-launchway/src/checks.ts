@@ -191,7 +191,7 @@ export interface GitHubLookup {
 }
 
 const BY_NAME =
-  "The pipelines' GitHub role then trusts the repository by name; the next steps say how to check its OIDC subject and add its IDs if needed.";
+  "The pipelines' GitHub role then trusts the repository by name; pnpm github:setup, in the new repository, checks its OIDC subject and adds its IDs if needed.";
 const LATER = "That's fine: the next steps say what to check.";
 
 const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
@@ -243,7 +243,7 @@ export async function lookUpGitHubIds(
       }
       return {
         level: "info",
-        note: `${name} doesn't exist on GitHub yet; that's fine, create it before the first push (the next steps show how).`,
+        note: `${name} doesn't exist on GitHub yet; that's fine: pnpm github:setup, in the new repository, creates it and pushes.`,
         detail: `${owner} exists on GitHub. ${BY_NAME}`,
         ...(ownerType === undefined ? {} : { ownerType }),
       };

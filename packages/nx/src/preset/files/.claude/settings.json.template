@@ -51,6 +51,12 @@
       "Bash(*launchway-release approve*)",
       "Bash(*release:approve*)"
     ],
-    "ask": ["mcp__plugin_aws-core_aws-mcp__aws___run_script"]
+    "ask": [
+      "mcp__plugin_aws-core_aws-mcp__aws___run_script",
+      "Bash(*github*setup*)",
+      "Bash(*gh repo create*)",
+      "Bash(*gh api*--method*)",
+      "Bash(*gh api*-X*)"
+    ]
   }
 }
