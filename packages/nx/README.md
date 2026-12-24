@@ -47,7 +47,8 @@ when already done:
    writes `devops.github.ids` (only that entry of the file changes), formats the file with Biome,
    commits it ("Trust the repository's numeric IDs") and pushes, before `main` is protected.
 3. **Protect `main`**: creates the ruleset `main` from `MAIN_RULESET_JSON` (`@launchway/config`).
-   An existing one is compared; it is updated only on a person's yes, never with `--yes`. A
+   An existing one is compared; it is updated only on a person's yes, never with `--yes`
+   (which reports the difference as a step left to do, exit code 1). A
    GitHub plan that refuses rulesets on a private repository is explained, not shown as an
    HTTP 403.
 

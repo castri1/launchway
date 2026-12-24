@@ -367,6 +367,40 @@ describe("the preset, with two environments", async () => {
     });
   });
 
+  it("asks before an agent runs pnpm github:setup for real, but not for --dry-run", () => {
+    const settings = JSON.parse(read(tree, ".claude/settings.json")) as {
+      permissions: { ask: string[]; deny: string[] };
+    };
+    /** A Bash rule as Claude Code reads it: `*` matches anything. */
+    const matches = (rule: string, command: string) => {
+      const pattern = /^Bash\((.*)\)$/.exec(rule)?.[1];
+      if (pattern === undefined) return false;
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+      return new RegExp(`^${escaped}$`).test(command);
+    };
+    const asked = (command: string) =>
+      settings.permissions.ask.some((rule) => matches(rule, command));
+    for (const command of [
+      "pnpm github:setup --yes",
+      "pnpm github:setup -y",
+      "pnpm run github:setup --dry-run --yes",
+      "pnpm github:setup -- --yes",
+      "pnpm exec launchway github setup --yes",
+      "npx launchway github setup -y",
+      "node node_modules/@launchway/nx/dist/github/main.js setup --yes",
+    ]) {
+      expect(asked(command), command).toBe(true);
+    }
+    for (const command of [
+      "pnpm github:setup --dry-run",
+      "pnpm exec launchway github setup --help",
+    ]) {
+      expect(asked(command), command).toBe(false);
+    }
+    // Asked, not denied: a person may say yes.
+    expect(settings.permissions.deny.some((rule) => rule.includes("github"))).toBe(false);
+  });
+
   it("adds pnpm github:setup to the root scripts", () => {
     expect(JSON.parse(read(tree, "package.json")).scripts["github:setup"]).toBe(
       "launchway github setup",

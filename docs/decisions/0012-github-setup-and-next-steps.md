@@ -43,7 +43,7 @@ and the same package's preset writes the file that documents it.
   immutable subject, and creates the `main` ruleset. Each step is explained and confirmed, is
   skipped when already done, and has `--dry-run` (read-only `gh` and `git` calls) and `--yes`.
   It never calls AWS, never force-pushes and never deletes; `--yes` never changes a ruleset that
-  is already there.
+  is already there, and reports one that differs as left to do.
 - Repositories created before this change get neither, through no migration: they are already
   on GitHub, and both are only for getting there.
 
@@ -56,8 +56,9 @@ and the same package's preset writes the file that documents it.
 - `NEXT-STEPS.md` repeats what `docs/launchway/accounts.md` says about the account setup, for
   this repository's accounts. Its tests in `@launchway/nx` and the preset's snapshot show every
   change to it, and the steps must change in both places together.
-- The command changes a GitHub repository, so agents run it only with `--dry-run` (the new
-  repository's `AGENTS.md` says so); a person runs it.
+- The command changes a GitHub repository, so agents run it only with `--dry-run` unless the
+  person says yes: the new repository's `AGENTS.md` says so, and its `.claude/settings.json`
+  asks before `pnpm github:setup --yes` (or `-y`, or the bin run directly).
 
 ## Well-Architected pillar favoured
 
