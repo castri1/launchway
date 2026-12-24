@@ -44,7 +44,7 @@ to run again. It never calls AWS, never force-pushes and never deletes anything.
 Options:
   --dry-run   Show what each step would do; run only read-only gh and git commands
   --yes       Ask nothing (for scripts). A ruleset named main that differs from Launchway's is
-              shown and left as it is: only a person's yes updates it
+              shown and left as it is (exit code 1): only a person's yes updates it
   --help, -h  Show this
 
 Needs gh, signed in (gh auth login). Exit codes: 0 done or nothing to do, 1 a step failed or is
@@ -138,10 +138,57 @@ export const isPlanError = (stderr: string) =>
 const isPermissionError = (stderr: string) =>
   /HTTP 403|HTTP 404|Must have admin rights|Resource not accessible/i.test(stderr);
 
-/** The owner and name a git remote URL points to on github.com, lowercased; undefined if none. */
+/** A GitHub owner or repository name: letters, digits, `-`, `_` and `.`. */
+const GITHUB_NAME = /^[A-Za-z0-9_.-]+$/;
+
+/** `owner/repo` lowercased, from the two parts of a path, or undefined. */
+function ownerAndRepo(owner: string | undefined, repo: string | undefined): string | undefined {
+  const name = repo?.replace(/\.git$/i, "");
+  if (owner === undefined || name === undefined || name === "") return undefined;
+  if (!GITHUB_NAME.test(owner) || !GITHUB_NAME.test(name)) return undefined;
+  return `${owner}/${name}`.toLowerCase();
+}
+
+/**
+ * The owner and name a git remote URL points to on github.com, lowercased; undefined for any
+ * other host (lookalikes such as `evilgithub.com` or `github.com.example.net` included) or any
+ * other shape. Accepts `https://`, `ssh://` and `git://` URLs whose host is exactly github.com
+ * (with or without a user and a port), and the scp-like `git@github.com:owner/repo.git`.
+ */
 export function remoteRepository(url: string): string | undefined {
-  const match = /github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(url.trim());
-  return match === null ? undefined : `${match[1]}/${match[2]}`.toLowerCase();
+  const text = url.trim();
+  const scp = /^(?:[^@/\s:]+@)?github\.com:([^/\s]+)\/([^/\s]+?)\/?$/i.exec(text);
+  if (scp !== null) return ownerAndRepo(scp[1], scp[2]);
+  let parsed: URL;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return undefined;
+  }
+  if (!["https:", "ssh:", "git:"].includes(parsed.protocol)) return undefined;
+  if (parsed.hostname.toLowerCase() !== "github.com") return undefined;
+  if (parsed.search !== "" || parsed.hash !== "") return undefined;
+  const parts = parsed.pathname.replace(/^\/+/, "").replace(/\/+$/, "").split("/");
+  return parts.length === 2 ? ownerAndRepo(parts[0], parts[1]) : undefined;
+}
+
+/**
+ * A remote URL as it may be shown: `github.com/owner/repo`, or only the host for anything else.
+ * Never the user, password or token a URL can carry (`https://user:token@host/…`).
+ */
+export function shownRemote(url: string): string {
+  const repository = remoteRepository(url);
+  if (repository !== undefined) return `github.com/${repository}`;
+  try {
+    const host = new URL(url.trim()).hostname;
+    if (host !== "") return `a repository on ${host}`;
+  } catch {
+    // Not a URL: maybe scp-like (user@host:path), or a local path.
+  }
+  const scpHost = /^(?:[^@/\s]+@)?([^:/\s@]+):/.exec(url.trim())?.[1];
+  return scpHost === undefined
+    ? "an address that isn't on github.com"
+    : `a repository on ${scpHost}`;
 }
 
 /** What the steps found about the repository on GitHub. */
@@ -210,6 +257,8 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
   const origin = originResult.status === 0 ? originResult.stdout.trim() : undefined;
   const originIsThis = () =>
     origin !== undefined && remoteRepository(origin) === name.toLowerCase();
+  /** Whether `git push origin main` reaches the repository: origin is set to it. */
+  let originReady = originIsThis();
 
   // The repository on GitHub.
   const view = await capture("gh", [
@@ -265,7 +314,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
   };
   const wrongOrigin = () =>
     ui.error(
-      `The git remote origin points to ${origin}, not to ${name}. Fix origin (git remote set-url origin <url>) or devops.github in ${ENVIRONMENTS_FILE}, then run pnpm github:setup again.`,
+      `The git remote origin points to ${shownRemote(origin ?? "")}, not to ${name}. Fix origin (git remote set-url origin <url>) or devops.github in ${ENVIRONMENTS_FILE}, then run pnpm github:setup again.`,
     );
 
   if (origin !== undefined && !originIsThis()) {
@@ -277,8 +326,14 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
   } else if (remote.exists && !remote.empty) {
     // On GitHub with commits, but this folder has no origin: only add it when GitHub's main is
     // this folder's main. Anything else would mean merging or overwriting history.
-    const remoteMain = await capture("git", ["ls-remote", remote.url, "refs/heads/main"]);
-    const remoteHead = remoteMain.stdout.trim().split(/\s+/)[0] ?? "";
+    // Through gh, signed in: git over HTTPS could ask for a password on a private repository.
+    const remoteMain = await capture("gh", [
+      "api",
+      `repos/${name}/git/ref/heads/main`,
+      "--jq",
+      ".object.sha",
+    ]);
+    const remoteHead = remoteMain.stdout.trim();
     if (remoteMain.status !== 0 || remoteHead === "" || remoteHead !== head.stdout.trim()) {
       ui.error(
         `${name} already exists on GitHub with commits that aren't this folder's main, so nothing is pushed (this never force-pushes). If this folder should be that repository, clone it instead; otherwise choose another name in devops.github in ${ENVIRONMENTS_FILE}.`,
@@ -290,6 +345,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
       ui.info(`${name} already holds this folder's main. Would run: ${commandLine("git", add)}`);
     } else if (await agree(`${name} already holds this folder's main. Add it as origin?`)) {
       if (!(await change("git", add))) return 1;
+      originReady = true;
     } else {
       skipped.push("1");
     }
@@ -339,6 +395,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
         if (!(await change(command, args))) return 1;
       }
       ui.success(`${name} is on GitHub, with this folder's main.`);
+      originReady = true;
       if (!remote.exists) remote.permission = "ADMIN"; // Whoever creates a repository administers it.
       remote.exists = true;
       remote.empty = false;
@@ -374,6 +431,9 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
     }
     return rulesets;
   };
+
+  /** The IDs are needed but not on GitHub's main yet: protecting main now would lock them out. */
+  let idsPending = false;
 
   // 2. The numeric IDs.
   ui.step("2. Trust the repository's numeric IDs, if GitHub needs them");
@@ -451,12 +511,13 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
         const outcome = await writeIds(ids);
         if (outcome === "skipped") skipped.push("2");
         if (outcome === "failed") problems++;
+        if (outcome !== "pushed" && !options.dryRun) idsPending = true;
       }
     }
   }
 
   /** Writes the IDs, formats, commits and pushes (only commits on main, before protection). */
-  async function writeIds(ids: GitHubIds): Promise<"done" | "skipped" | "failed"> {
+  async function writeIds(ids: GitHubIds): Promise<"pushed" | "written" | "skipped" | "failed"> {
     const file = path.join(deps.root, ENVIRONMENTS_FILE);
     const byHand = `In ${ENVIRONMENTS_FILE}, write devops.github as ${idsEntry(github, ids)}, then commit it.`;
     const edit = addGitHubIds(readFileSync(file, "utf8"), github, ids);
@@ -474,14 +535,14 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
       return "failed";
     }
     const protectedMain = (await mainRuleset()).list !== undefined;
-    const push = !protectedMain && branch === "main";
+    const push = !protectedMain && branch === "main" && originReady;
     const what = `${name}'s tokens use the immutable subject: owner ${ids.owner}, repository ${ids.repo}.`;
     const plan = push
       ? `write them as devops.github.ids in ${ENVIRONMENTS_FILE}, format it, commit it ("${IDS_COMMIT_MESSAGE}") and push main`
-      : `write them as devops.github.ids in ${ENVIRONMENTS_FILE} and format it, without committing (${protectedMain ? "main is already protected: commit it in a pull request" : `this folder is on ${branch || "no branch"}, not main`})`;
+      : `write them as devops.github.ids in ${ENVIRONMENTS_FILE} and format it, without committing (${protectedMain ? "main is already protected: commit it in a pull request" : branch !== "main" ? `this folder is on ${branch || "no branch"}, not main` : "origin doesn't point to the repository yet"})`;
     if (options.dryRun) {
       ui.info(`${what} Would ${plan}.`);
-      return "done";
+      return push ? "pushed" : "written";
     }
     if (!(await agree(`${what} ${plan[0]?.toUpperCase()}${plan.slice(1)}?`))) return "skipped";
     writeFileSync(file, edit.text);
@@ -501,9 +562,9 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
       ui.info(
         protectedMain
           ? "main is protected, so commit it on a branch and merge it through a pull request."
-          : "Commit it, and merge it into main.",
+          : "Commit it on main and push it, then run pnpm github:setup again to protect main.",
       );
-      return "done";
+      return "written";
     }
     if (!(await change("git", ["add", "--", ENVIRONMENTS_FILE]))) return "failed";
     if (!(await change("git", ["commit", "-m", IDS_COMMIT_MESSAGE, "--", ENVIRONMENTS_FILE]))) {
@@ -512,7 +573,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
     }
     if (!(await change("git", ["push", "origin", "main"]))) return "failed";
     ui.success("Committed and pushed: the pipelines' role will trust the repository's IDs.");
-    return "done";
+    return "pushed";
   }
 
   // 3. The ruleset.
@@ -564,9 +625,10 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
         if (options.dryRun) {
           ui.info(`Would ask whether to update it: ${commandLine("gh", update)}`);
         } else if (options.yes) {
-          ui.info(
-            "Left as it is: --yes never changes a ruleset that is already there. Run pnpm github:setup without --yes to update it.",
+          ui.warn(
+            "Left as it is: --yes never changes a ruleset that is already there, so main isn't protected as Launchway expects. Run pnpm github:setup without --yes to update it, or change it in the repository's settings.",
           );
+          problems++;
         } else if (await ui.confirm("Update it to Launchway's ruleset?", false)) {
           const updated = await run("gh", update, { input: MAIN_RULESET_JSON });
           if (updated.status === 0) ui.success("Updated the ruleset main.");
@@ -579,6 +641,11 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
           skipped.push("3");
         }
       }
+    } else if (idsPending) {
+      ui.info(
+        `Not yet: the IDs from step 2 must reach main first, since once main is protected they could only reach it through a pull request. Commit and push them, then run pnpm github:setup again.`,
+      );
+      skipped.push("3");
     } else if (remote.permission !== "ADMIN") {
       ui.error(
         `Protecting main needs admin rights on ${name}; your GitHub account has ${remote.permission || "no"} permission. Ask an admin to run pnpm github:setup.`,
@@ -614,7 +681,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
     );
   } else if (skipped.length > 0) {
     ui.outro(
-      `Finished; skipped step ${skipped.join(" and ")}. Run pnpm github:setup again to do ${skipped.length === 1 ? "it" : "them"}.`,
+      `Finished; skipped step${skipped.length === 1 ? "" : "s"} ${skipped.join(" and ")}. Run pnpm github:setup again to do ${skipped.length === 1 ? "it" : "them"}.`,
     );
   } else {
     ui.outro(

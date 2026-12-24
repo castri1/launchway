@@ -12,6 +12,7 @@ import {
   remoteRepository,
   type SetupOptions,
   setupGitHub,
+  shownRemote,
 } from "./setup.ts";
 import type { SetupUi } from "./ui.ts";
 
@@ -100,8 +101,10 @@ function fakeRun(state: World, calls: string[]): Run {
             );
       case line === "gh config get git_protocol":
         return ok("https\n");
-      case line === `git ls-remote https://github.com/${NAME} refs/heads/main`:
-        return ok(state.remoteMain === undefined ? "" : `${state.remoteMain}\trefs/heads/main\n`);
+      case line === `gh api repos/${NAME}/git/ref/heads/main --jq .object.sha`:
+        return state.remoteMain === undefined
+          ? fail("gh: Not Found (HTTP 404)")
+          : ok(`${state.remoteMain}\n`);
       case line === `gh repo create ${NAME} --private --source . --push`:
         state.exists = true;
         state.empty = false;
@@ -264,11 +267,51 @@ describe("parseSetupArgs", () => {
 });
 
 describe("remoteRepository", () => {
-  it("reads owner/repo from HTTPS and SSH remotes", () => {
-    expect(remoteRepository("https://github.com/Acme/acme-platform.git")).toBe(NAME);
-    expect(remoteRepository("git@github.com:acme/acme-platform.git")).toBe(NAME);
-    expect(remoteRepository("ssh://git@github.com/acme/acme-platform")).toBe(NAME);
-    expect(remoteRepository("https://gitlab.com/acme/acme-platform.git")).toBeUndefined();
+  it.each([
+    "https://github.com/Acme/acme-platform.git",
+    "https://github.com/acme/acme-platform",
+    "https://github.com/acme/acme-platform/",
+    "https://user:secret@github.com/acme/acme-platform.git",
+    "https://github.com:443/acme/acme-platform.git",
+    "ssh://git@github.com/acme/acme-platform",
+    "ssh://git@github.com:22/acme/acme-platform.git",
+    "git@github.com:acme/acme-platform.git",
+    "github.com:acme/acme-platform",
+  ])("reads acme/acme-platform from %s", (url) => {
+    expect(remoteRepository(url)).toBe(NAME);
+  });
+
+  it.each([
+    "https://evilgithub.com/acme/acme-platform.git",
+    "https://github.com.evil.example/acme/acme-platform.git",
+    "https://example.com/github.com/acme/acme-platform.git",
+    "https://example.com/x?github.com/acme/acme-platform",
+    "https://github.com@evil.example/acme/acme-platform.git",
+    "git@evilgithub.com:acme/acme-platform.git",
+    "git@example.com:github.com:acme/acme-platform.git",
+    "git@github.com.evil.example:acme/acme-platform.git",
+    "https://gitlab.com/acme/acme-platform.git",
+    "https://github.com/acme/acme-platform/tree/main",
+    "https://github.com/acme/acme-platform?x=1",
+    "file:///github.com/acme/acme-platform",
+    "/srv/git/github.com:acme/acme-platform",
+  ])("refuses %s", (url) => {
+    expect(remoteRepository(url)).toBeUndefined();
+  });
+});
+
+describe("shownRemote", () => {
+  it("shows owner/repo on github.com, never the credentials a URL carries", () => {
+    expect(shownRemote("https://user:ghp_secret123@github.com/acme/acme-platform.git")).toBe(
+      "github.com/acme/acme-platform",
+    );
+    expect(shownRemote("https://user:ghp_secret123@gitlab.example/acme/x.git")).toBe(
+      "a repository on gitlab.example",
+    );
+    expect(shownRemote("deploy@git.example.net:acme/x.git")).toBe(
+      "a repository on git.example.net",
+    );
+    expect(shownRemote("../somewhere")).toBe("an address that isn't on github.com");
   });
 });
 
@@ -346,6 +389,29 @@ describe("pnpm github:setup", () => {
     expect(s.writes).not.toContain("git push --set-upstream origin main");
   });
 
+  it("writes the IDs without committing when origin isn't set up (step 1 declined)", async () => {
+    const state = world({ exists: true, empty: false, remoteMain: "abc123", immutable: true });
+    const s = await setup(state, { answers: [false, true] });
+    expect(s.questions[1]).toContain(
+      "without committing (origin doesn't point to the repository yet)",
+    );
+    expect(s.writes).toEqual([
+      `pnpm exec biome check --write --linter-enabled=false ${ENVIRONMENTS_FILE}`,
+    ]);
+    expect(s.environments).toContain("ids: { owner: 1111, repo: 2222 }");
+    // main stays unprotected until the IDs are on it.
+    expect(s.text()).toContain("Not yet: the IDs from step 2 must reach main first");
+    expect(state.rulesets).toEqual([]);
+  });
+
+  it("doesn't protect main when the IDs were declined", async () => {
+    const state = world({ immutable: true });
+    const s = await setup(state, { answers: [true, false] });
+    expect(s.questions).toHaveLength(2);
+    expect(state.rulesets).toEqual([]);
+    expect(s.text()).toContain("END Finished; skipped steps 2 and 3.");
+  });
+
   it("pushes nothing over a repository with other commits, and stops", async () => {
     const state = world({ exists: true, empty: false, remoteMain: "other" });
     const s = await setup(state, { yes: true });
@@ -357,8 +423,29 @@ describe("pnpm github:setup", () => {
   it("stops when origin points to another repository", async () => {
     const s = await setup(world({ origin: "git@github.com:someone/else.git" }), { yes: true });
     expect(s.code).toBe(1);
-    expect(s.errors.join("\n")).toContain("points to git@github.com:someone/else.git");
+    expect(s.errors.join("\n")).toContain("points to github.com/someone/else, not to");
     expect(s.writes).toEqual([]);
+  });
+
+  it("never shows the credentials in an origin URL", async () => {
+    const s = await setup(world({ origin: "https://me:ghp_secret123@github.example/acme/x.git" }), {
+      yes: true,
+    });
+    expect(s.code).toBe(1);
+    expect(s.text()).toContain("points to a repository on github.example, not to");
+    expect(s.text()).not.toContain("ghp_secret123");
+    expect(s.text()).not.toContain("me:");
+  });
+
+  it("takes an origin with credentials in it for the repository, without showing them", async () => {
+    const state = world({
+      exists: true,
+      empty: false,
+      origin: "https://me:ghp_secret123@github.com/acme/acme-platform.git",
+    });
+    const s = await setup(state, { yes: true });
+    expect(s.code).toBe(0);
+    expect(s.text()).not.toContain("ghp_secret123");
   });
 
   it("needs a first commit on main before it can push", async () => {
@@ -482,6 +569,10 @@ describe("pnpm github:setup", () => {
 
     const withYes = await setup(existing(), { yes: true });
     expect(withYes.writes).toEqual([]);
+    // Not a success: main isn't protected as expected.
+    expect(withYes.code).toBe(1);
+    expect(withYes.text()).not.toContain("is set up on GitHub");
+    expect(withYes.text()).toContain("END Finished, with one step to do by hand");
     expect(withYes.text()).toContain("rule non_fast_forward is missing");
     expect(withYes.text()).toContain("rule required_signatures is extra");
     expect(withYes.text()).toContain("Left as it is: --yes never changes a ruleset");
