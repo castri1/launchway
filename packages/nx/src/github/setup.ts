@@ -153,7 +153,8 @@ function ownerAndRepo(owner: string | undefined, repo: string | undefined): stri
  * The owner and name a git remote URL points to on github.com, lowercased; undefined for any
  * other host (lookalikes such as `evilgithub.com` or `github.com.example.net` included) or any
  * other shape. Accepts `https://`, `ssh://` and `git://` URLs whose host is exactly github.com
- * (with or without a user and a port), and the scp-like `git@github.com:owner/repo.git`.
+ * (with or without a user and a port), and the scp-like `github.com:owner/repo.git`, with or
+ * without a user before the host.
  */
 export function remoteRepository(url: string): string | undefined {
   const text = url.trim();
@@ -434,6 +435,12 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
 
   /** The IDs are needed but not on GitHub's main yet: protecting main now would lock them out. */
   let idsPending = false;
+  /** Whether a person said no to step 2 (then leaving main unprotected is their choice). */
+  let idsDeclined = false;
+  /** Whether main ends protected the way Launchway sets it. */
+  let protectedAsExpected = false;
+  /** Whether a ruleset main is there but differs from Launchway's. */
+  let rulesetDiffers = false;
 
   // 2. The numeric IDs.
   ui.step("2. Trust the repository's numeric IDs, if GitHub needs them");
@@ -512,6 +519,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
         if (outcome === "skipped") skipped.push("2");
         if (outcome === "failed") problems++;
         if (outcome !== "pushed" && !options.dryRun) idsPending = true;
+        if (outcome === "skipped") idsDeclined = true;
       }
     }
   }
@@ -618,8 +626,10 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
         problems++;
       } else if (differences.length === 0) {
         ui.success("Already done: the ruleset main is there, as Launchway sets it.");
+        protectedAsExpected = true;
       } else {
         ui.warn("The ruleset main is there, but it differs from Launchway's:");
+        rulesetDiffers = true;
         ui.block(differences, "Differences");
         const update = ["api", "--method", "PUT", `repos/${name}/rulesets/${id}`, "--input", "-"];
         if (options.dryRun) {
@@ -631,8 +641,11 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
           problems++;
         } else if (await ui.confirm("Update it to Launchway's ruleset?", false)) {
           const updated = await run("gh", update, { input: MAIN_RULESET_JSON });
-          if (updated.status === 0) ui.success("Updated the ruleset main.");
-          else {
+          if (updated.status === 0) {
+            ui.success("Updated the ruleset main.");
+            protectedAsExpected = true;
+            rulesetDiffers = false;
+          } else {
             if (isPlanError(updated.stderr)) planHelp();
             else ui.error(`GitHub refused the update: ${firstLine(updated.stderr)}`);
             problems++;
@@ -642,10 +655,18 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
         }
       }
     } else if (idsPending) {
-      ui.info(
-        `Not yet: the IDs from step 2 must reach main first, since once main is protected they could only reach it through a pull request. Commit and push them, then run pnpm github:setup again.`,
-      );
-      skipped.push("3");
+      const next = `Commit ${ENVIRONMENTS_FILE} with the IDs on main and push it (git switch main, git add, git commit, git push origin main; or merge it into main), then run pnpm github:setup again.`;
+      if (idsDeclined) {
+        ui.info(
+          `Not yet: step 2 was skipped, and once main is protected the IDs could only reach it through a pull request. main is not protected. When the IDs are needed, run pnpm github:setup again.`,
+        );
+        skipped.push("3");
+      } else {
+        ui.warn(
+          `main is not protected: the IDs from step 2 must reach main first, since once main is protected they could only reach it through a pull request. ${next}`,
+        );
+        problems++;
+      }
     } else if (remote.permission !== "ADMIN") {
       ui.error(
         `Protecting main needs admin rights on ${name}; your GitHub account has ${remote.permission || "no"} permission. Ask an admin to run pnpm github:setup.`,
@@ -659,6 +680,7 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
       const created = await run("gh", create, { input: MAIN_RULESET_JSON });
       if (created.status === 0) {
         ui.success("main is protected.");
+        protectedAsExpected = true;
       } else {
         if (isPlanError(created.stderr)) planHelp();
         else if (isPermissionError(created.stderr))
@@ -673,16 +695,28 @@ export async function setupGitHub(options: SetupOptions, deps: SetupDeps): Promi
     }
   }
 
+  /** What the outro adds when main doesn't end protected as Launchway sets it. */
+  function unprotected(): string {
+    if (protectedAsExpected) return "";
+    return rulesetDiffers
+      ? " main's ruleset still differs from Launchway's."
+      : " main is not protected yet.";
+  }
+
   if (options.dryRun) {
     ui.outro("Dry run: nothing was changed. Run pnpm github:setup to do the steps.");
   } else if (problems > 0) {
     ui.outro(
-      `Finished, with ${problems === 1 ? "one step" : `${problems} steps`} to do by hand: see above. Run pnpm github:setup again once fixed.`,
+      `Finished, with ${problems === 1 ? "one step" : `${problems} steps`} to do by hand: see above.${unprotected()} Run pnpm github:setup again once fixed.`,
     );
   } else if (skipped.length > 0) {
     ui.outro(
-      `Finished; skipped step${skipped.length === 1 ? "" : "s"} ${skipped.join(" and ")}. Run pnpm github:setup again to do ${skipped.length === 1 ? "it" : "them"}.`,
+      `Finished; skipped step${skipped.length === 1 ? "" : "s"} ${skipped.join(" and ")}.${unprotected()} Run pnpm github:setup again to do ${skipped.length === 1 ? "it" : "them"}.`,
     );
+  } else if (!protectedAsExpected) {
+    // Not reached today: every path that leaves main unprotected counts a problem or a skip.
+    ui.outro("Finished, but main is not protected yet. Run pnpm github:setup again.");
+    return 1;
   } else {
     ui.outro(
       `${name} is set up on GitHub. Next: set up the AWS accounts (NEXT-STEPS.md, or docs/launchway/accounts.md).`,

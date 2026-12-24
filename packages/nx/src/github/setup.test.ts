@@ -399,8 +399,14 @@ describe("pnpm github:setup", () => {
       `pnpm exec biome check --write --linter-enabled=false ${ENVIRONMENTS_FILE}`,
     ]);
     expect(s.environments).toContain("ids: { owner: 1111, repo: 2222 }");
-    // main stays unprotected until the IDs are on it.
-    expect(s.text()).toContain("Not yet: the IDs from step 2 must reach main first");
+    // main stays unprotected until the IDs are on it, and that is not a success.
+    expect(s.code).toBe(1);
+    expect(s.text()).toContain(
+      "WARN main is not protected: the IDs from step 2 must reach main first",
+    );
+    expect(s.text()).toContain("then run pnpm github:setup again");
+    expect(s.text()).toContain("main is not protected yet.");
+    expect(s.text()).not.toContain("is set up on GitHub");
     expect(state.rulesets).toEqual([]);
   });
 
@@ -409,7 +415,31 @@ describe("pnpm github:setup", () => {
     const s = await setup(state, { answers: [true, false] });
     expect(s.questions).toHaveLength(2);
     expect(state.rulesets).toEqual([]);
-    expect(s.text()).toContain("END Finished; skipped steps 2 and 3.");
+    expect(s.code).toBe(0);
+    expect(s.text()).toContain("END Finished; skipped steps 2 and 3. main is not protected yet.");
+  });
+
+  it("fails with --yes on a branch other than main when the IDs are needed", async () => {
+    const state = world({
+      immutable: true,
+      exists: true,
+      empty: false,
+      origin: `https://github.com/${NAME}.git`,
+      branch: "add-thing",
+    });
+    const s = await setup(state, { yes: true });
+    expect(s.code).toBe(1);
+    expect(state.rulesets).toEqual([]);
+    expect(s.writes).not.toContain("git push origin main");
+    expect(s.text()).toContain("WARN main is not protected");
+    expect(s.text()).toContain("git switch main");
+    expect(s.text()).not.toContain("is set up on GitHub");
+  });
+
+  it("says main isn't protected when a person skips step 3", async () => {
+    const s = await setup(world(), { answers: [true, false] });
+    expect(s.code).toBe(0);
+    expect(s.text()).toContain("END Finished; skipped step 3. main is not protected yet.");
   });
 
   it("pushes nothing over a repository with other commits, and stops", async () => {
@@ -572,7 +602,9 @@ describe("pnpm github:setup", () => {
     // Not a success: main isn't protected as expected.
     expect(withYes.code).toBe(1);
     expect(withYes.text()).not.toContain("is set up on GitHub");
-    expect(withYes.text()).toContain("END Finished, with one step to do by hand");
+    expect(withYes.text()).toContain(
+      "END Finished, with one step to do by hand: see above. main's ruleset still differs from Launchway's.",
+    );
     expect(withYes.text()).toContain("rule non_fast_forward is missing");
     expect(withYes.text()).toContain("rule required_signatures is extra");
     expect(withYes.text()).toContain("Left as it is: --yes never changes a ruleset");
