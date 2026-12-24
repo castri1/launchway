@@ -4,6 +4,11 @@
       "version": "0.2.0",
       "description": "Adds Launchway's Python libraries (libs/py/common and libs/py/flags) to the uv workspace, writing the ones the repository doesn't have.",
       "implementation": "./dist/migrations/0.2.0/add-python-libraries"
+    },
+    "run-vitest-once": {
+      "version": "0.3.1",
+      "description": "Makes the TypeScript test targets run Vitest once (\"testMode\": \"run\" for the @nx/vitest plugin in nx.json), so pnpm check and pnpm test finish in a terminal instead of watching for changes.",
+      "implementation": "./dist/migrations/0.3.1/run-vitest-once"
     }
   },
   "packageJsonUpdates": {}
