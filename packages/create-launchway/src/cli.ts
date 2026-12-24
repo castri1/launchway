@@ -22,6 +22,7 @@ import {
   dryRunFiles,
   dryRunLines,
   executePlan,
+  NEXT_STEPS_FILE,
   nextSteps,
   planCreate,
 } from "./create.ts";
@@ -176,6 +177,7 @@ export async function run(argv: readonly string[], deps: CliDeps): Promise<numbe
 
     if (!ui.terminal)
       ui.step(`Creating ${answers.name} in ${where} with create-launchway ${version}…`);
+    const nextStepsFile = path.join(target, NEXT_STEPS_FILE);
     const result = await executePlan(plan, {
       runner: deps.runner,
       tmpdir: deps.tmpdir,
@@ -187,9 +189,21 @@ export async function run(argv: readonly string[], deps: CliDeps): Promise<numbe
         ? `Created ${answers.name} in ${where}, with its first commit on main.`
         : `Created ${answers.name} in ${where} (not committed yet).`,
       [
+        // clack's outro ends with an empty line; plain output needs one.
         ...(ui.terminal ? [] : [""]),
-        ...(result.commitHelp.length === 0 ? [] : [...result.commitHelp, ""]),
-        ...nextSteps(answers, target, deps.cwd),
+        ...nextSteps(answers, target, deps.cwd, {
+          committed: result.committed,
+          message: plan.commitMessage,
+        }),
+        // Every step in full, as the repository's NEXT-STEPS.md has them.
+        ...(flags.verbose && existsSync(nextStepsFile)
+          ? [
+              "",
+              `${NEXT_STEPS_FILE}:`,
+              "",
+              ...readFileSync(nextStepsFile, "utf8").trimEnd().split("\n"),
+            ]
+          : []),
       ],
     );
     return 0;

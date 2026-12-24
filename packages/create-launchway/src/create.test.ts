@@ -1,8 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { LaunchwayAnswers } from "@launchway/config";
 import type { Reply } from "@launchway/platform-shared/testing";
 import { describe, expect, it } from "vitest";
 import type { AnswersFile } from "./collect.ts";
+import { nextSteps } from "./create.ts";
 import { ALL_FLAGS, flat, listTree, NO_GH, session, signsInTo, tempDir } from "./test-helpers.ts";
 import { ownVersion } from "./versions.ts";
 
@@ -114,41 +116,77 @@ describe("creating the repository", () => {
       "  Wrote the repository (",
       "  Made the first commit on main (",
       "Created acme-platform in ./acme-platform, with its first commit on main.",
-      "       cd acme-platform\n       pnpm check\n",
-      "       gh repo create acme/acme-platform --private --source . --push",
-      "  2. Fill in the account IDs left for later (prod) in\n     platform/config/environments.ts,",
-      "       pnpm account:bootstrap devops && pnpm account:deploy devops",
-      "       pnpm account:bootstrap staging && pnpm account:deploy staging",
-      "       pnpm account:bootstrap prod && pnpm account:deploy prod",
+      "Next steps (the details are in acme-platform/NEXT-STEPS.md):",
+      "  1. Run the checks:                   cd acme-platform && pnpm check\n",
+      "  2. Put it on GitHub, protect main:   pnpm github:setup\n",
+      "  3. Fill in the IDs left for later:   platform/config/environments.ts (prod)\n",
     ]) {
       expect(s.stdout).toContain(line);
     }
   });
 
-  it("says, after creating the GitHub repository, how to protect main and when to add its IDs", async () => {
+  it("ends with a few short lines, and leaves the details to NEXT-STEPS.md", async () => {
     const s = await session([...ALL_FLAGS, "--yes"], { reply: world({}) });
     expect(s.code).toBe(0);
-    const steps = s.stdout.slice(s.stdout.indexOf("Next steps:"));
-    // The ruleset command for this repository, ready to paste: EOF starts its line.
-    const start = steps.indexOf(
-      "\n       gh api --method POST repos/acme/acme-platform/rulesets --input - <<'EOF'\n",
+    const ending = s.stdout.slice(s.stdout.indexOf("Created acme-platform in")).trimEnd();
+    expect(ending.split("\n")).toEqual([
+      "Created acme-platform in ./acme-platform, with its first commit on main.",
+      "",
+      "Next steps (the details are in acme-platform/NEXT-STEPS.md):",
+      "  1. Run the checks:                   cd acme-platform && pnpm check",
+      "  2. Put it on GitHub, protect main:   pnpm github:setup",
+      "  3. Fill in the IDs left for later:   platform/config/environments.ts (prod)",
+      "  4. Set up AWS, once, from a laptop:  see NEXT-STEPS.md",
+      "  5. Add a domain and a project:       pnpm new domain <name>",
+    ]);
+    // The commands that used to be printed are in NEXT-STEPS.md now.
+    expect(s.stdout).not.toContain("gh api --method POST");
+  });
+
+  it("puts a command on its own line when it doesn't fit beside its step", () => {
+    const answers: LaunchwayAnswers = {
+      name: "a-rather-long-repository-name-for-a-platform",
+      region: "us-east-1",
+      github: { owner: "acme", repo: "a-rather-long-repository-name-for-a-platform" },
+      devops: { alertEmail: "aws-devops@example.net" },
+      environments: [
+        { name: "staging", account: "234567890123", alertEmail: "aws-staging@example.net" },
+        { name: "prod", alertEmail: "aws-prod@example.net" },
+      ],
+      codeowners: ["@acme/platform"],
+    };
+    const lines = nextSteps(
+      answers,
+      "/work/a-rather-long-repository-name-for-a-platform",
+      "/work",
+      {
+        committed: true,
+        message: "Initial commit",
+      },
     );
-    const end = steps.indexOf("\nEOF\n", start);
-    expect(start).toBeGreaterThan(steps.indexOf("gh repo create acme/acme-platform"));
-    expect(end).toBeGreaterThan(start);
-    const body = JSON.parse(steps.slice(steps.indexOf("{", start), end));
-    expect(body.rules[2]).toMatchObject({
-      type: "pull_request",
-      parameters: { required_approving_review_count: 1, require_code_owner_review: true },
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(80);
+    expect(lines).toContain("  1. Run the checks:");
+    expect(lines).toContain("       cd a-rather-long-repository-name-for-a-platform && pnpm check");
+    expect(lines).toContain("  3. Fill in the IDs left for later:");
+    expect(lines).toContain("       platform/config/environments.ts (devops, prod)");
+  });
+
+  it("with --verbose, also prints NEXT-STEPS.md", async () => {
+    const cwd = tempDir();
+    const s = await session([...ALL_FLAGS, "--yes", "--verbose"], {
+      cwd,
+      reply: (line) => {
+        if (line.startsWith("pnpm exec nx g")) {
+          writeFileSync(
+            path.join(cwd, "acme-platform", "NEXT-STEPS.md"),
+            "# Next steps\n\nAll of them.\n",
+          );
+        }
+        return world({})(line);
+      },
     });
-    expect(flat(steps)).toContain(
-      "Without it CODEOWNERS is only advisory, and any push to main starts the pipelines.",
-    );
-    // gh wasn't there, so the IDs are unknown: how to check whether they are needed, and add them.
-    expect(steps).toContain("gh api repos/acme/acme-platform/actions/oidc/customization/sub");
-    expect(steps).toContain("gh api repos/acme/acme-platform --jq '{owner: .owner.id, repo: .id}'");
-    expect(steps.indexOf("devops.github.ids")).toBeLessThan(start);
-    expect(steps.indexOf("2. ")).toBeGreaterThan(end);
+    expect(s.code).toBe(0);
+    expect(s.stdout).toContain("NEXT-STEPS.md:\n\n# Next steps\n\nAll of them.\n");
   });
 
   it("skips the commit, and says how to make it, when git has no identity", async () => {
@@ -161,14 +199,17 @@ describe("creating the repository", () => {
       "Warning: No first commit: git doesn't know who you are (user.name and user.email).",
     );
     expect(s.stdout).toContain("(not committed yet).");
-    // How to commit comes after the result, before the next steps.
+    // How to commit is the first step.
     const help = s.stdout.slice(s.stdout.indexOf("(not committed yet)."));
-    expect(help).toContain("Set your name and email, then make the first commit:");
-    expect(help).toContain('git config --global user.email "you@example.com"');
+    expect(help).toContain("  1. Make the first commit, once git knows who you are:\n");
+    expect(help).toContain('       git config --global user.email "you@example.com"\n');
     expect(help).toContain(
-      `git add -A && git commit -m "Initial commit from create-launchway ${VERSION}"`,
+      `       cd acme-platform\n       git add -A && git commit -m "Initial commit from create-launchway ${VERSION}"\n  2. Run the checks:`,
     );
-    expect(help.indexOf("Set your name")).toBeLessThan(help.indexOf("Next steps:"));
+    expect(help).toContain("  6. Add a domain and a project:");
+    const ending = help.trimEnd().split("\n");
+    expect(ending.length).toBeLessThanOrEqual(15);
+    for (const line of ending) expect(line.length).toBeLessThanOrEqual(80);
   });
 
   it("removes the temporary answers file when the preset fails, and says what to do", async () => {
@@ -230,6 +271,6 @@ describe("creating the repository", () => {
     expect(s.stdout).toContain(
       "└  Created acme-platform in ./acme-platform, with its first commit on main.",
     );
-    expect(s.stdout).toContain("\nNext steps:\n");
+    expect(s.stdout).toContain("\nNext steps (the details are in acme-platform/NEXT-STEPS.md):\n");
   });
 });

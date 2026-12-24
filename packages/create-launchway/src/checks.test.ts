@@ -231,7 +231,7 @@ describe("lookUpGitHubIds", () => {
     expect(result.level).toBe("info");
     expect(result.ownerType).toBe("Organization");
     expect(result.note).toBe(
-      "acme/new-repo doesn't exist on GitHub yet; that's fine, create it before the first push (the next steps show how).",
+      "acme/new-repo doesn't exist on GitHub yet; that's fine: pnpm github:setup, in the new repository, creates it and pushes.",
     );
   });
 

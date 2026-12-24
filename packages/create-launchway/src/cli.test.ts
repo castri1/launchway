@@ -864,7 +864,7 @@ describe("GitHub IDs", () => {
     expect(unknown.code).toBe(0);
     expect(printed(unknown).github.ids).toBeUndefined();
     expect(unknown.stderr).toContain(
-      "acme/acme-platform doesn't exist on GitHub yet; that's fine, create it before the first push",
+      "acme/acme-platform doesn't exist on GitHub yet; that's fine: pnpm github:setup, in the new repository, creates it",
     );
     expect(unknown.events).toContain("gh api users/acme");
   });

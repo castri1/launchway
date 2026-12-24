@@ -97,6 +97,9 @@ const FOUR: LaunchwayAnswers = {
   codeowners: ["@acme/platform"],
 };
 
+/** Prose with its line breaks as spaces: the rendered Markdown is wrapped to fit. */
+const flat = (text: string) => text.replace(/\s+/g, " ");
+
 let counter = 0;
 function answersFile(answers: unknown): string {
   const file = path.join(work, `answers-${counter++}.json`);
@@ -297,32 +300,64 @@ describe("the preset, with two environments", async () => {
     });
   });
 
-  it("gives the first steps in the order the account setup needs them", () => {
-    const readme = read(tree, "README.md");
+  it("gives the first steps in the README, pointing to NEXT-STEPS.md for the details", () => {
+    const readme = flat(read(tree, "README.md"));
     const order = [
-      "Push this repository",
-      "gh api --method POST repos/acme/acme-platform/rulesets --input - <<'EOF'",
+      "[`NEXT-STEPS.md`](NEXT-STEPS.md)",
+      "`pnpm github:setup` creates `acme/acme-platform`",
       "Fill in the account IDs",
-      "aws sso login",
-      "pnpm account:bootstrap devops",
-      "pnpm account:deploy devops",
-      "pnpm account:bootstrap <environment>",
+      "pnpm account:bootstrap <account>",
       "accountSetupVersion: 1",
       "Merge to `main`",
     ].map((text) => readme.indexOf(text));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(readme).toContain("(prod)");
-  });
-
-  it("says how to protect main, with a ruleset command that runs as GitHub renders it", () => {
-    const readme = read(tree, "README.md");
     expect(readme).toContain(
       "Without it CODEOWNERS is only advisory, and any push to main starts the pipelines.",
     );
-    const block = /\n {3}```bash\n( {3}gh api --method POST [\s\S]*?)\n {3}```\n/.exec(readme)?.[1];
-    // GitHub removes the list item's indent: what is copied is the command with EOF on its own.
-    const lines = (block ?? "").split("\n").map((line) => line.slice(3));
+  });
+
+  it("writes NEXT-STEPS.md: every step to the first deploy, in order, for these answers", () => {
+    const raw = read(tree, "NEXT-STEPS.md");
+    const steps = flat(raw);
+    const order = [
+      "## 1. Run the checks",
+      "## 2. Put it on GitHub and protect `main`",
+      "pnpm github:setup",
+      "gh repo create acme/acme-platform --private --source . --push",
+      "gh api repos/acme/acme-platform/actions/oidc/customization/sub",
+      "gh api repos/acme/acme-platform --jq '{owner: .owner.id, repo: .id}'",
+      "gh api --method POST repos/acme/acme-platform/rulesets --input - <<'EOF'",
+      "## 3. Check the accounts and emails",
+      "| devops | `123456789012` | eu-west-1 | aws-devops@example.net |",
+      "| prod | `333333333333` (placeholder) |",
+      "placeholders (prod)",
+      "## 4. Set up the AWS accounts",
+      "aws sso login",
+      "pnpm account:bootstrap devops pnpm account:deploy devops",
+      "install the AWS Connector for GitHub app on `acme`",
+      "### Then each environment, in order: staging, prod",
+      "pnpm account:bootstrap staging pnpm account:deploy staging pnpm account:bootstrap prod",
+      "accountSetupVersion: 1",
+      "that needs an approval (prod)",
+      "## 5. Add a domain and a project",
+      "## When you're done",
+    ].map((text) => [text, steps.indexOf(text)] as const);
+    expect(order.filter(([, index]) => index < 0)).toEqual([]);
+    const indexes = order.map(([, index]) => index);
+    expect([...indexes].sort((a, b) => a - b)).toEqual(indexes);
+    expect(flat(raw)).toContain("delete this file in a pull request");
+    expect(raw.split("\n").filter((line) => line.length > 100)).toEqual([]);
+  });
+
+  it("gives the ruleset command in NEXT-STEPS.md, ready to paste", () => {
+    const steps = read(tree, "NEXT-STEPS.md");
+    expect(flat(steps)).toContain(
+      "Without it CODEOWNERS is only advisory, and any push to main starts the pipelines.",
+    );
+    const block = /\n```bash\n(gh api --method POST [\s\S]*?)\n```\n/.exec(steps)?.[1];
+    const lines = (block ?? "").split("\n");
     expect(lines[0]).toBe(
       "gh api --method POST repos/acme/acme-platform/rulesets --input - <<'EOF'",
     );
@@ -330,6 +365,12 @@ describe("the preset, with two environments", async () => {
     expect(JSON.parse(lines.slice(1, -1).join("\n")).rules[2].parameters).toMatchObject({
       require_code_owner_review: true,
     });
+  });
+
+  it("adds pnpm github:setup to the root scripts", () => {
+    expect(JSON.parse(read(tree, "package.json")).scripts["github:setup"]).toBe(
+      "launchway github setup",
+    );
   });
 
   it("refuses a second run on the same folder, without changing a file", async () => {
@@ -370,6 +411,14 @@ describe("the preset, with four environments and every account ID", async () => 
   it("lists the environments in order in the README", () => {
     expect(read(tree, "README.md")).toContain("`dev` → `qa` → `staging` → `prod`");
     expect(read(tree, "README.md")).not.toContain("Fill in the account IDs");
+  });
+
+  it("says in NEXT-STEPS.md that the IDs are already there, and marks no placeholder", () => {
+    const steps = flat(read(tree, "NEXT-STEPS.md"));
+    expect(steps).toContain("wrote its IDs (owner 1001, repository 2002)");
+    expect(steps).not.toContain("actions/oidc/customization/sub");
+    expect(steps).not.toContain("(placeholder)");
+    expect(steps).toContain("### Then each environment, in order: dev, qa, staging, prod");
   });
 });
 

@@ -578,6 +578,11 @@ CodePipeline in a separate devops account, through the ordered list of environme
 pipelines, the generators and the checks) is installed from npm as the `@launchway/*`
 packages; `pnpm launchway update` brings in a newer version.
 
+A new repository has `NEXT-STEPS.md` at its root: the steps from its creation to its first
+deploy (GitHub, the accounts' config, the account setup, a first project), written for its
+accounts. It is deleted once they are done; this file, `README.md` and `docs/launchway/` keep
+what it explains.
+
 ## Layout
 
 ```
@@ -628,6 +633,7 @@ Run everything from the repository root.
 | `pnpm test [project]` | Vitest and pytest; `pnpm lint` and `pnpm typecheck` also take a project name |
 | `pnpm format` | Rewrites files with Biome and Ruff formatting |
 | `pnpm account:bootstrap <account>`, `pnpm account:deploy <account>` | For a person only, from a laptop: agents never run them (hard rule 1). See `docs/launchway/accounts.md` |
+| `pnpm github:setup [--dry-run] [--yes]` | For a person, once: creates the GitHub repository and pushes, trusts its numeric IDs if GitHub needs them, and protects `main` with a ruleset, asking before each step and skipping what is done. Agents run it only with `--dry-run` (read-only `gh` calls) |
 | `pnpm release:status [<sha>] [--json] [--profile <name>]` | How far a commit has got in every pipeline, ending with the environment every pipeline started for it has reached, so you know where a feature flag can be turned on. Read-only, devops account only: agents may run it |
 | `pnpm release:approve [<sha>] [--env <name>] [--reject <reason>]` | For a person only: shows the prepared CloudFormation changes of every pipeline waiting for approval at that commit, asks, then approves or rejects them. Agents never run it to approve or reject: a person does, in their own terminal |
 | `pnpm release:compute [--days <n>] [--json] [--profile <name>]` | Each pipeline step's compute, run count, duration and estimated cost, with suggestions to change a project's compute when the numbers justify it. Read-only, devops account only: agents may run it |
@@ -1154,8 +1160,8 @@ group with one month of retention for every Lambda function, CDK's own included.
 
 ## Commands for a person: `account:bootstrap` and `account:deploy`
 
-Run from the repository root, on a clean `main` equal to `origin/main`. Agents and CI never run
-them (AGENTS.md, hard rule 1). The code is in `node_modules/@launchway/accounts/scripts/`; `account.ts` is the entry point.
+Run from the repository root, on a clean `main` equal to `origin/main`, so the repository must
+be on GitHub first (`pnpm github:setup`). Agents and CI never run them (AGENTS.md, hard rule 1). The code is in `node_modules/@launchway/accounts/scripts/`; `account.ts` is the entry point.
 
 | Command | What it does |
 |---|---|
@@ -2986,6 +2992,188 @@ def test_a_refused_token_starts_no_new_session_with_under_half_a_second_left(
 
 ===== libs/ts/.gitkeep =====
 
+===== NEXT-STEPS.md =====
+# Next steps
+
+This repository was created with Launchway, and its checks pass. These are the steps from here
+to its first deploy, in the order they must happen, with the commands for this repository:
+`acme/acme-platform` on GitHub and the accounts in `platform/config/environments.ts`. Once they
+are done, delete this file in a pull request: `README.md`, `AGENTS.md` and `docs/launchway/`
+keep everything it explains.
+
+## 1. Run the checks
+
+```bash
+pnpm check
+```
+
+They pass on a new repository. If create-launchway made no first commit (git didn't know your
+name and email), make it before anything else:
+
+```bash
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+git add -A && git commit -m "Initial commit"
+```
+
+## 2. Put it on GitHub and protect `main`
+
+```bash
+pnpm github:setup
+```
+
+It does the three steps below with the GitHub CLI (`gh`, signed in with `gh auth login`). It
+explains each step and asks before it changes anything, and it skips what is already done, so it
+is safe to run again. `pnpm github:setup --dry-run` shows what it would do and changes nothing;
+`--yes` asks nothing. If you prefer to run the commands yourself, they are below.
+
+### Create the repository and push
+
+```bash
+gh repo create acme/acme-platform --private --source . --push
+```
+
+The repository is private. You can make it public later in its settings on GitHub.
+
+### Trust the repository's numeric IDs, if GitHub needs them
+
+The pipelines' role in AWS trusts GitHub's sign-in (OIDC) tokens for this repository. GitHub
+names the repository in them by owner and name, unless it uses the immutable subject, which
+names it by numeric IDs: then the role must trust the IDs, set as `devops.github.ids` in
+`platform/config/environments.ts`.
+
+Check, once the repository exists:
+
+```bash
+gh api repos/acme/acme-platform/actions/oidc/customization/sub
+```
+
+If it says `"use_immutable_subject": true`, look up the IDs:
+
+```bash
+gh api repos/acme/acme-platform --jq '{owner: .owner.id, repo: .id}'
+```
+
+Then write them in `devops.github` as `ids: { owner: <owner id>, repo: <repo id> }`, commit and
+push, before you protect `main` (afterwards a push to `main` is refused). Otherwise nothing is
+needed: the role trusts the repository by name.
+
+### Protect `main`
+
+A ruleset named `main` lets changes reach `main` only through pull requests a code owner
+approves, with no force push and no deletion. Without it CODEOWNERS is only advisory, and any
+push to main starts the pipelines.
+
+```bash
+gh api --method POST repos/acme/acme-platform/rulesets --input - <<'EOF'
+{
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}],
+  "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {
+      "required_approving_review_count": 1,
+      "require_code_owner_review": true,
+      "dismiss_stale_reviews_on_push": false,
+      "require_last_push_approval": false,
+      "required_review_thread_resolution": false
+    }}
+  ]
+}
+EOF
+```
+
+Repository admins may bypass it only to merge a pull request without a second approval (nobody
+can approve their own pull request); they still can't push to `main`. GitHub protects the
+branches of a private repository only on a paid plan (GitHub Pro, Team or Enterprise): on GitHub
+Free it refuses with "Upgrade to GitHub Pro or make this repository public". Then upgrade the
+plan, or make the repository public if its code may be.
+
+## 3. Check the accounts and emails
+
+`platform/config/environments.ts` is the only place the accounts are set. Check them, and change
+them in a pull request:
+
+| Account | AWS account ID | Region | Alerts and budget emails |
+|---|---|---|---|
+| devops | `123456789012` | eu-west-1 | aws-devops@example.net |
+| staging | `234567890123` | eu-west-1 | aws-staging@example.net |
+| prod | `333333333333` (placeholder) | eu-west-1 | aws-prod@example.net |
+
+Each address gets its account's alarms, security findings and budget warnings: use a shared
+mailbox that outlives people, not a person's own address.
+
+The accounts marked as placeholders (prod) were left for later. Put their real 12-digit IDs in
+once the accounts exist, in a pull request. The pipelines stop before an account that is still a
+placeholder, and `pnpm account:deploy` refuses it.
+
+## 4. Set up the AWS accounts
+
+A person does this once per account, from a laptop signed in to AWS; agents and CI never do. The
+commands check the account, the AWS profile and that the working tree is a clean `main` equal to
+`origin/main`, show what they will create and its fixed monthly cost, and ask first. Everything
+about them is in [`docs/launchway/accounts.md`](docs/launchway/accounts.md).
+
+Sign in to each account first, with IAM Identity Center: `aws sso login --profile <profile>`.
+The commands find each account's profile in `~/.aws/config`.
+
+### devops first
+
+The devops account holds every pipeline.
+
+```bash
+pnpm account:bootstrap devops
+pnpm account:deploy devops     # the account setup, then the pipelines app
+```
+
+- Before you confirm the pipelines deploy, approve the GitHub connection in the AWS console
+  (Developer Tools > Settings > Connections > `platform-github` > Update pending connection),
+  and install the AWS Connector for GitHub app on `acme`. Without them, the first run of every
+  pipeline fails at its Source step.
+- Confirm the email AWS sends to the devops alerts address, or alarms reach nobody.
+
+### Then each environment, in order: staging, prod
+
+```bash
+pnpm account:bootstrap staging
+pnpm account:deploy staging
+
+pnpm account:bootstrap prod
+pnpm account:deploy prod
+```
+
+After each one:
+
+- Confirm the email AWS sends to its alerts address.
+- Set `accountSetupVersion: 1` for it in `platform/config/environments.ts`, in a pull request.
+  The pipelines stop before an environment that needs an approval (prod) until it is set.
+
+### Then merge to `main`
+
+The `deploy` workflow starts the pipelines of what changed. `pnpm release:status` shows how far
+a commit has got, and a person approves each deploy that needs an approval with `pnpm
+release:approve`.
+
+## 5. Add a domain and a project
+
+```bash
+pnpm new domain <domain>
+pnpm new project <domain> <name> --kind api --lang ts
+pnpm knowledge   # refresh docs/catalog/, then commit it with the rest
+pnpm check
+```
+
+`README.md` ("Adding a domain and a project") shows more, and `pnpm new <generator> --help`
+lists each generator's options.
+
+## When you're done
+
+Delete this file in a pull request.
+
 ===== nx.json =====
 {
   "$schema": "./node_modules/nx/schemas/nx-schema.json",
@@ -3055,6 +3243,7 @@ def test_a_refused_token_starts_no_new_session_with_under_half_a_second_left(
     "check:templates": "launchway-check templates",
     "account:bootstrap": "launchway-account bootstrap",
     "account:deploy": "launchway-account deploy",
+    "github:setup": "launchway github setup",
     "knowledge": "launchway-knowledge",
     "new": "launchway new",
     "launchway": "launchway",
@@ -4027,69 +4216,29 @@ pnpm check      # lint, types, tests, CloudFormation synthesis with cdk-nag, rep
 
 ## First steps
 
-Deploying the accounts is for a person, from a laptop (agents never do it). The commands check
-the account, the AWS profile and that the working tree is a clean `main` equal to
-`origin/main`, show what they will create and its fixed monthly cost, and ask first. Everything
-about them is in [`docs/launchway/accounts.md`](docs/launchway/accounts.md).
+[`NEXT-STEPS.md`](NEXT-STEPS.md) walks through them for this repository, with every command, in
+the order they must happen. Delete it once they are done; this section stays.
 
-1. **Push this repository** to GitHub as `acme/acme-platform`, on `main`, then **protect `main`**:
-   changes only through pull requests approved by a code owner, no force push, no deletion.
-   Without it CODEOWNERS is only advisory, and any push to main starts the pipelines.
-
-   ```bash
-   gh api --method POST repos/acme/acme-platform/rulesets --input - <<'EOF'
-   {
-     "name": "main",
-     "target": "branch",
-     "enforcement": "active",
-     "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}],
-     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-     "rules": [
-       {"type": "deletion"},
-       {"type": "non_fast_forward"},
-       {"type": "pull_request", "parameters": {
-         "required_approving_review_count": 1,
-         "require_code_owner_review": true,
-         "dismiss_stale_reviews_on_push": false,
-         "require_last_push_approval": false,
-         "required_review_thread_resolution": false
-       }}
-     ]
-   }
-   EOF
-   ```
-
-2. **Fill in the account IDs** still marked as placeholders in
-   `platform/config/environments.ts` (prod), in a pull request. Pipelines stop before
-   an account that is still a placeholder.
-3. **Sign in** to each account with IAM Identity Center: `aws sso login --profile <profile>`.
-   The commands find each account's profile in `~/.aws/config` (and remember a choice in
-   `.launchway/profiles.local.json`, which git ignores).
-4. **The devops account**, which holds every pipeline:
-
-   ```bash
-   pnpm account:bootstrap devops
-   pnpm account:deploy devops     # the account setup, then the pipelines app
-   ```
-
-   Before you confirm the pipelines deploy, approve the GitHub connection in the console
-   (Developer Tools > Settings > Connections > `platform-github`), and install the AWS
-   Connector for GitHub app on `acme`. Confirm the alerts email sent to the
-   devops address.
-5. **Each environment, in order** (staging, prod):
-
-   ```bash
-   pnpm account:bootstrap <environment>
-   pnpm account:deploy <environment>
-   ```
-
-   Confirm the alerts email, then set `accountSetupVersion: 1` for that environment in
-   `platform/config/environments.ts` in a pull request: pipelines stop before an environment
-   that needs an approval until it is set.
-6. **Merge to `main`.** The `deploy` workflow starts the pipelines of what changed.
-   `pnpm release:status` shows how far a commit has got; a person approves each deploy to
-   production, and to any other environment that needs an approval, with
-   `pnpm release:approve`.
+1. **Put this repository on GitHub and protect `main`**: `pnpm github:setup` creates
+   `acme/acme-platform` and pushes `main`, trusts the repository's numeric IDs if GitHub needs
+   them, and creates the ruleset that lets changes reach `main` only through pull requests
+   approved by a code owner, with no force push and no deletion. Without it CODEOWNERS is only
+   advisory, and any push to main starts the pipelines. It asks before each step and skips what
+   is already done; `--dry-run` shows what it would do.
+2. **Fill in the account IDs** still marked as placeholders in `platform/config/environments.ts`
+   (prod), in a pull request. Pipelines stop before an account that is still a placeholder.
+3. **Set up the accounts**, devops first, then each environment in order (staging, prod): `pnpm
+   account:bootstrap <account>`, then `pnpm account:deploy <account>`. Deploying them is for a
+   person, from a laptop signed in with IAM Identity Center (agents never do it). The commands
+   check the account, the AWS profile and that the working tree is a clean `main` equal to
+   `origin/main`, show what they will create and its fixed monthly cost, and ask first. After
+   each one, confirm the alerts email; after devops, approve its GitHub connection in the
+   console; after an environment, set its `accountSetupVersion: 1` in
+   `platform/config/environments.ts` in a pull request. Everything about them is in
+   [`docs/launchway/accounts.md`](docs/launchway/accounts.md).
+4. **Merge to `main`.** The `deploy` workflow starts the pipelines of what changed. `pnpm
+   release:status` shows how far a commit has got; a person approves each deploy to production,
+   and to any other environment that needs an approval, with `pnpm release:approve`.
 
 ## Adding a domain and a project
 
