@@ -17,9 +17,12 @@
  * to 0.4.0 (`old-texts.ts`); the new texts come from this version's preset templates and docs.
  * A text that is already new is left alone, so a second run changes nothing. Anything else
  * (an edited text, a missing file) is left as it is, with a manual step that says what to change.
+ * A file checked out with CRLF line endings keeps them.
  * The "Well-Architected notes" in existing projects' READMEs are the projects' own text, in
  * `domains/`, and are not touched.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { Tree } from "@nx/devkit";
 import { loadDocs } from "../../preset/docs.ts";
 import { readTemplates } from "../../preset/templates.ts";
@@ -40,9 +43,35 @@ export const RECORD = "docs/launchway/decisions/0013-well-architected-as-design-
 export const RECORDS_INDEX = "docs/launchway/decisions/README.md";
 const RECORDS_HEADING = "Launchway's decision records";
 
-/** Where a person finds this version's texts in the repository after the update. */
+/** Where a person finds this version's templates in the repository after the update. */
 const TEMPLATES = "node_modules/@launchway/nx/src/preset/files/";
-const DOCS = `node_modules/@launchway/nx/dist/preset/reference.json (its "${DESIGN_MD}" entry)`;
+
+/**
+ * Where a person reads Launchway's own `docs/<file>` of this version: the file at its release
+ * tag on GitHub, from `repository` and `version` in this package's package.json (so no owner is
+ * written here). Falls back to the copy inside the installed package when the manifest has no
+ * GitHub repository.
+ */
+export function docsReference(file: string): string {
+  const manifest = JSON.parse(
+    readFileSync(path.resolve(import.meta.dirname, "../../../package.json"), "utf8"),
+  ) as { version?: unknown; repository?: { url?: unknown } | string };
+  const url =
+    typeof manifest.repository === "object" ? manifest.repository.url : manifest.repository;
+  const github =
+    typeof url === "string"
+      ? /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?$/.exec(url)?.[1]
+      : undefined;
+  if (github === undefined || typeof manifest.version !== "string") {
+    return `node_modules/@launchway/nx/dist/preset/reference.json (its "docs/launchway/${file}" entry)`;
+  }
+  return `https://github.com/${github}/blob/v${manifest.version}/docs/${file}`;
+}
+
+/** The text with every line break as CRLF. */
+const crlf = (text: string) => text.replace(/\r?\n/g, "\r\n");
+/** True when the file's lines end with CRLF (as git may check them out on Windows). */
+const usesCrlf = (text: string | null) => text?.includes("\r\n") === true;
 
 /** One text to replace in one file. */
 export interface Replacement {
@@ -114,14 +143,14 @@ export function replacements(): Replacement[] {
       what: "row 13 of the decisions table",
       old: OLD_DESIGN_ROW_13,
       now: line(design, "| 13 | "),
-      reference: DOCS,
+      reference: docsReference("design.md"),
     },
     {
       path: DESIGN_MD,
       what: 'the subsection "Well-Architected by default" of section 9',
       old: OLD_DESIGN_SECTION,
       now: `${between(design, "### Well-Architected by default\n", "\n### ")}\n`,
-      reference: DOCS,
+      reference: docsReference("design.md"),
     },
   ];
 }
@@ -131,10 +160,13 @@ export function replacements(): Replacement[] {
  * Returns a manual step, and changes nothing, when the file is missing or holds neither.
  */
 export function replaceText(tree: Tree, replacement: Replacement): string | undefined {
-  const { path, what, old, now, reference } = replacement;
+  const { path, what, reference } = replacement;
   const byHand = `replace ${what} with Launchway's new text by hand (in ${reference}): the Well-Architected pillars are now a design philosophy for anything built here, not a list of technologies (Launchway's decision 0013).`;
   const text = tree.read(path, "utf-8");
   if (text === null) return manualStep(`${path} is missing, so the update could not ${byHand}`);
+  // A file checked out with CRLF keeps its line endings: match and write the texts the same way.
+  const old = usesCrlf(text) ? crlf(replacement.old) : replacement.old;
+  const now = usesCrlf(text) ? crlf(replacement.now) : replacement.now;
   if (text.includes(now)) return undefined;
   if (text.split(old).length !== 2) {
     return manualStep(
@@ -153,14 +185,24 @@ export default function wellArchitectedPhilosophy(tree: Tree): string[] {
   const record = docs[RECORD] as string;
   const title = /^# \d{4}\. (.+)$/m.exec(record)?.[1] as string;
   const status = /^- Status: (.+)$/m.exec(record)?.[1] as string;
+  const file = RECORD.split("/").at(-1) as string;
+  // The record and its row take the line endings of the files already there.
+  const recordCrlf = tree.exists(RECORD)
+    ? usesCrlf(tree.read(RECORD, "utf-8"))
+    : usesCrlf(tree.read(RECORDS_INDEX, "utf-8"));
+  const indexCrlf = usesCrlf(tree.read(RECORDS_INDEX, "utf-8"));
   return manualSteps(
     ...replacements().map((replacement) => replaceText(tree, replacement)),
-    ensureFile(tree, RECORD, record, { reference: DOCS.replace(DESIGN_MD, RECORD) }),
+    ensureFile(tree, RECORD, recordCrlf ? crlf(record) : record, {
+      reference: docsReference(`decisions/${file}`),
+    }),
+    // ensureTableRow splits and joins lines on "\n", and ignores a trailing "\r" when it reads
+    // cells: a row ending in "\r" keeps a CRLF file CRLF.
     ensureTableRow(
       tree,
       RECORDS_INDEX,
       RECORDS_HEADING,
-      `| [0013](${RECORD.split("/").at(-1)}) | ${title} | ${status} |`,
+      `| [0013](${file}) | ${title} | ${status} |${indexCrlf ? "\r" : ""}`,
     ),
-  );
+  ).map((step) => step.replace(/\r/g, ""));
 }

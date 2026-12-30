@@ -54,7 +54,9 @@ below apply to any workload: an API, a worker, a site, a data pipeline, a batch 
 service or something else. Ask every pillar's questions with the same care. For each one, work
 out what it means for the technologies the project actually uses (its `infra/src/`, the
 patterns' sources it relies on, the resources in its `cdk.out/`, its `app/`), and answer from that
-evidence. A question that doesn't apply is `ok` with a one-line reason, not left out.
+evidence. Answer every question, including one that doesn't apply. In the report (section 5), a
+pillar's `ok` answers share one short line, or only its row in the summary table when all are
+`ok`; only `attention` and `risk` items get a full finding.
 
 - **Operational excellence**
   - Is everything defined as code, and changed only through the pipeline?
@@ -119,8 +121,10 @@ services, or plain CDK, needs its own translation.
   publish); prod tables have deletion protection and point-in-time recovery.
 - Operational excellence: every dead-letter queue has an alarm; logs are JSON with limited
   retention.
-- Performance efficiency and sustainability: functions on ARM64 with memory sized to the work;
-  DynamoDB read by key (no `Scan` on hot paths); a VPC only when needed.
+- Performance efficiency: memory sized to the work; DynamoDB read by key (no `Scan` on hot
+  paths); a VPC only when needed.
+- Sustainability: functions on ARM64; nothing provisioned while idle; logs and dead-letter
+  messages expire.
 - Cost optimization: alarms cost $0.10 a month each after the account's first ten; NAT is off by
   default.
 

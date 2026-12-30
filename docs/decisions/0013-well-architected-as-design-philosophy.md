@@ -9,10 +9,10 @@ Launchway promised from the start that its repositories follow the AWS Well-Arch
 Framework (design.md section 2, decision 13). In practice, the texts that carried that promise
 described the pillars through particular technologies. Design.md section 9 had one table row
 per pillar with the services the patterns use (ARM Lambdas, CloudFront caching, dead-letter
-queues). The
-`/well-architected` skill's checks per pillar were mostly about Lambda, SQS and DynamoDB: ARM64,
-queue visibility timeouts, `Scan`, the 29-second API Gateway limit. Each project's README had
-notes only for an API or a worker, and `AGENTS.md` only listed the pillar names.
+queues). The `/well-architected` skill's checks per pillar were mostly about Lambda, SQS and
+DynamoDB: ARM64, queue visibility timeouts, `Scan`, the 29-second API Gateway limit. Each
+project's README had notes only for an API or a worker, and `AGENTS.md` only listed the pillar
+names.
 
 So a pillar read as "what the patterns already do", and some pillars were reduced to one or two
 technical facts (sustainability to "ARM, scale to zero"). Anything Launchway has no pattern for,
@@ -37,7 +37,9 @@ The options considered:
   design principles, following the framework's own wording and phrased for any workload, then
   how the philosophy is used. The four levels (defaults in the patterns, checks on every build,
   guidance when designing, reviews on demand) stay. The table of technologies becomes "How
-  Launchway's own patterns apply it today (examples)", after the general part.
+  Launchway's own patterns apply it today (examples)", after the general part. The
+  subsection keeps its heading, "Well-Architected by default", on purpose: older repositories'
+  `AGENTS.md` and the migration below refer to it by that name.
 - `AGENTS.md` tells agents to design whatever they are asked to build with all six pillars in
   mind, and links to section 9, with no technology examples.
 - The `/well-architected` skill asks general questions per pillar, with comparable depth for all
@@ -65,4 +67,5 @@ The options considered:
 ## Well-Architected pillar favoured
 
 Operational excellence (the guidance stays valid as the workloads change, and every design is
-reviewed against the same principles), over nothing: no default, check or cost changes.
+reviewed against the same principles). It gives up no pillar: it changes no default, check or
+cost.
