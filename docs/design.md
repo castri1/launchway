@@ -29,7 +29,7 @@ The ambition goes beyond one repository. **Launchway** is meant to be a base tha
 | 10 | **Frontends** belong to domains and only publish static files. **Sites** combine frontends for one group of users, each with its own address and login. Frontends use Vite and React (section 5, "Frontends and sites"). |
 | 11 | The repository is built for **coding agents** as well as people: layered instructions, one command per task, generators, checks with clear errors, and a knowledge model generated from the code (section 9). |
 | 12 | The setup is published as **Launchway**: `npx create-launchway` creates a new repository, and repositories created with it receive updates (section 10). |
-| 13 | Every repository comes with the **AWS plugin for agents** turned on, and follows the **Well-Architected Framework** through pattern defaults, `cdk-nag` checks and on-demand reviews (section 9). |
+| 13 | Every repository comes with the **AWS plugin for agents** turned on, and uses the **Well-Architected Framework** as the design philosophy for anything built in it: all six pillars are weighed in every design, supported by pattern defaults, `cdk-nag` checks and on-demand reviews (section 9). |
 | 14 | Security has a small **baseline that is always on**. Everything else, including WAF and CloudTrail, is an **optional module**: chosen in the CLI or turned on later with a switch, and deployed like the network (section 5, "Security controls"). There is no separate security account for now. |
 | 15 | **Nothing that costs extra is forced.** Anything with a fixed cost is off by default and only turned on after asking, with its estimated cost shown. Costs that come with usage are listed before anything is deployed (section 5, "What costs money"). |
 
@@ -718,11 +718,78 @@ Every repository, including the ones Launchway creates, turns on AWS's official 
 
 ### Well-Architected by default
 
-Repositories created with Launchway promote the six pillars of the AWS Well-Architected Framework at four levels, from automatic to on demand.
+The AWS Well-Architected Framework is the design philosophy of every Launchway repository. It applies to whatever is built in one: an API, a worker, a site, a data pipeline, a batch job, a container service, or something no generator makes yet. Its six pillars are not a list of services or settings to tick. They are the qualities every design weighs, and the questions to ask before choosing a technology. This section states them in general terms; `AGENTS.md`, the `/well-architected` skill, each project's README and the decision records refer to it.
 
-**1. Defaults in the patterns.** A project that uses the patterns starts out compliant.
+**The six pillars.** Each pillar's intent and design principles below follow the framework's own wording ([AWS Well-Architected Framework](https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html), each pillar's "Design principles"), phrased for any workload.
 
-| Pillar | Built in |
+- **Operational excellence:** run and evolve the workload, understand how it behaves, and keep improving the procedures that support it.
+  - Make the workload observable, with measures that show when a business outcome is at risk, and act on them.
+  - Define the workload and its operations as code, and automate them safely, with guardrails such as approvals, rate limits and error thresholds.
+  - Make frequent, small, reversible changes, so a failure has a small reach and is quick to undo.
+  - Refine operations as the workload evolves, and keep procedures current and known to the people who use them.
+  - Anticipate failure: work out how the workload can fail, and test the response before it happens.
+  - Learn from every operational event and measure, failures and successes alike, and share what is learned.
+  - Prefer managed services, which leave less to operate.
+- **Security:** protect data, systems and assets; control who can reach which resources, and under which conditions; detect and respond to security events.
+  - Build on a strong identity foundation: least privilege, separation of duties, and no long-lived static credentials.
+  - Keep traceability: record, monitor and alert on actions and changes.
+  - Apply security at every layer, not only at the edge.
+  - Define security controls as code, so they are applied the same way every time.
+  - Classify data by sensitivity, and protect it in transit and at rest.
+  - Keep people away from data: tools and automation instead of direct access or manual handling.
+  - Prepare for security events: a plan for detecting, investigating and recovering, and practice with it.
+- **Reliability:** perform the intended function correctly and consistently, and recover from failures with minimal impact.
+  - Recover from failure automatically, triggered by measures of business value rather than technical ones.
+  - Test how the workload fails and how it recovers, not only how it works.
+  - Scale horizontally: several small resources instead of one large one, with no single point of failure they all share.
+  - Stop guessing capacity: follow demand, and know the limits and quotas that apply.
+  - Make every change through automation, so it is tracked and reviewed.
+- **Performance efficiency:** use computing resources efficiently to meet requirements, and keep that efficiency as demand changes and technologies evolve.
+  - Use managed services for specialist technology instead of learning to host and run it.
+  - Place the workload close to the people it serves when latency matters to them.
+  - Build architectures that scale with demand, up and down.
+  - Experiment often: compare options by measuring them, and keep tuning as requirements change.
+  - Choose the approach that fits how the work and its data are actually used.
+  - Design for change and variable demand: loosely coupled parts that scale on their own and absorb spikes and partial failures.
+- **Cost optimization:** deliver business value at the lowest price point, and remove cost that no longer earns its place.
+  - Treat cost as part of design and operation, through the workload's whole life.
+  - Pay for consumption: match what is provisioned to what is used, and stop what is not needed.
+  - Measure business outcomes against what they cost, and use that to choose between designs.
+  - Use managed services and automation, so effort goes into what adds value.
+  - Allocate cost to each part of the workload, so it is clear what each part costs.
+- **Sustainability:** reduce the energy and resources the workload consumes, and the downstream impact of running it.
+  - Understand the impact per unit of work, and set goals to reduce it as the workload grows.
+  - Use resources fully: right-size them, and remove idle resources, processing and storage.
+  - Adopt more efficient hardware and software as they become available, and design so that adopting them is easy.
+  - Use the least resource-intensive approach that meets the requirement.
+  - Keep only data with a purpose and an expiry, and process it close to where it is stored.
+
+**How the philosophy is used.**
+
+- **Consider all six pillars when designing anything**, not only the ones that seem to apply. A choice that looks small, such as a timeout, a retention period or where data is stored, usually touches several of them.
+- **Name the trade-off a choice makes, and the pillar it favours.** Pillars often pull against each other: a design that recovers faster may cost more, and one that costs less may be slower. The framework expects trade-offs; what matters is that each one is made on purpose and is visible in the pull request.
+- **Translate the pillars to the technology at hand.** The principles are the same for a function, a container, a database, a static site or a pipeline; only the way each one is met changes. Read how the chosen services behave (the AWS plugin helps) and what the patterns already do before deciding.
+- **Record significant trade-offs in a decision record** (`docs/decisions/`). Its "Well-Architected pillar favoured" section names the pillar the decision favours and the one it gives up.
+- **The repository's decisions still hold.** The pillars guide how to build within them; for example, anything with a fixed monthly cost still needs a person's explicit approval (section 5, "What costs money").
+
+**Four levels, from automatic to on demand.**
+
+**1. Defaults in the patterns.** The patterns in `@launchway/cdk-patterns` already make many of these choices, so a project that uses them starts from a sound baseline (examples below). A baseline is a starting point: each new design still considers the six pillars for what it adds.
+
+**2. Checks on every build.** `cdk-nag` runs its AWS Solutions rules on every project's generated CloudFormation, and a violation fails the build. Ignoring a rule needs a written reason in the code, so the exception shows up in the pull request.
+
+**3. Guidance when designing.**
+- `AGENTS.md` asks agents to design whatever the person asks for with all six pillars in mind, to name the trade-off each choice makes, and points here.
+- Each project's README, created by the generator, has a "Well-Architected notes" section: the same questions per pillar for every kind of project, then the facts of the project's generated starting point, to keep up to date as the project grows.
+- Decision records name the pillar a trade-off favours. For example, NAT off favours cost over internet access from private subnets.
+
+**4. Reviews on demand.** A repository skill, `/well-architected <project>`, reviews a project or a pending change against the six pillars. It asks the same general questions for every kind of workload, translated to the technologies the project actually uses, and answers them from evidence: the code, the patterns' sources, the synthesized CloudFormation and its `cdk-nag` results, and the knowledge catalog. It writes a report with prioritized fixes, and uses the plugin's Well-Architected review skill when the framework's best-practice IDs are wanted. It's run before a project's first prod release and whenever its architecture changes.
+
+Later, each domain could also be registered as a workload in the AWS Well-Architected Tool for formal reviews.
+
+**How Launchway's own patterns apply it today (examples).** These are facts about the current patterns, to show the principles at work. They are examples, not the definition of a pillar: another kind of workload meets the same principles in its own way.
+
+| Pillar | Examples in the patterns |
 |---|---|
 | Operational excellence | Everything as code and deployed by pipelines, alarms in every pattern that notify the account's alerts topic, structured logs; tracing is available but off by default because it costs per trace |
 | Security | Least-privilege permissions from `grant…` methods, encryption by default, no public buckets, an isolated devops account, a separate database user per project |
@@ -730,17 +797,6 @@ Repositories created with Launchway promote the six pillars of the AWS Well-Arch
 | Performance efficiency | Serverless by default, ARM Lambdas, CloudFront caching |
 | Cost optimization | NAT off by default, staging databases that pause themselves, cost tags per domain and project, budget alerts |
 | Sustainability | ARM processors, scaling to zero, limited log retention, S3 lifecycle rules |
-
-**2. Checks on every build.** `cdk-nag` runs its AWS Solutions rules on every project's generated CloudFormation, and a violation fails the build. Ignoring a rule needs a written reason in the code, so the exception shows up in the pull request.
-
-**3. Guidance when designing.**
-- Each project's README, created by the generator, has a short "Well-Architected notes" section with the questions that matter for its type: API, worker, frontend or database.
-- Decision records name the pillar a trade-off favors. For example, NAT off favors cost over internet access from private subnets.
-- `AGENTS.md` asks agents to consider the pillars when they design a change.
-
-**4. Reviews on demand.** A repository skill, `/well-architected <project>`, uses the plugin's Well-Architected review skill. It reviews the project's code and CloudFormation and writes a report with prioritized fixes. It's run before a project's first prod release and whenever its architecture changes.
-
-Later, each domain could also be registered as a workload in the AWS Well-Architected Tool for formal reviews.
 
 ### AWS Context: a later step
 
@@ -811,7 +867,7 @@ Nothing else is asked. Everything else starts at its cheapest setting and is cha
 - **Only the answers are copied** into a new repository: the name, the accounts, the region, the GitHub repository, the code owners, the alert emails and the budgets. The accounts, the region, the GitHub repository, the alert emails and the budgets stay in a single config file, `platform/config/environments.ts`, checked by `defineConfig` from `@launchway/config`; the code owners go in `.github/CODEOWNERS`.
 - **Tested end to end in CI.** CI creates a new repository in a temporary folder and runs every generator, then the checks and the CloudFormation build. A version is only published if all of it passes.
 - **Costs before commitment.** `create-launchway` turns on nothing with a fixed monthly cost, so it asks no question about one. Before it creates anything, it prints a summary of fixed and usage-based costs per account; the figures are data in `@launchway/config` (`costs.ts`), with a pricing link for each. The prices are us-east-1's, and the summary says so when another region is chosen. `pnpm account:deploy` prints the account's fixed-cost switches, with their estimated monthly cost, before asking for confirmation. A command that shows the current fixed costs of every account at any time is later work.
-- **Comes with the agent setup:** the AWS plugin, the agent instructions, the repository skills and the Well-Architected checks (section 9).
+- **Comes with the agent setup:** the AWS plugin, the agent instructions, the repository skills (the `/well-architected` review among them), and the Well-Architected Framework as the design philosophy for anything built in the repository (section 9).
 - **Agent-friendly.** Every command also works without prompts when given flags, and has a dry-run mode. Every Launchway command prints its usage and does nothing else when `--help` (or `-h`) is anywhere in its arguments. Each generator's options are described in a JSON schema that agents can read.
 - **Published on public npm, from CI.** A version is set in a pull request; pushing its tag `v<version>` on main starts a workflow that runs the checks and the end-to-end test, then waits for the owner's approval and publishes every package with npm trusted publishing (no npm token anywhere) and provenance ([decision 0009](decisions/0009-publishing.md)).
 

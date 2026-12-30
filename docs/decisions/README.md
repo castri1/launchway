@@ -69,3 +69,4 @@ The pillar this decision favours, and the one it trades away, if any. For exampl
 | [0010](0010-templates-in-launchway-nx.md) | New repositories are written from templates kept in @launchway/nx | Accepted |
 | [0011](0011-explicit-production.md) | Production is marked in the config, and other approvals are chosen | Accepted |
 | [0012](0012-github-setup-and-next-steps.md) | New repositories get their next steps as a file, and a command that sets up GitHub | Accepted |
+| [0013](0013-well-architected-as-design-philosophy.md) | The Well-Architected Framework as a design philosophy | Accepted |
