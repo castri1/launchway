@@ -147,9 +147,12 @@ These are not suggestions. If a task seems to need breaking one, stop and ask th
   bodies are validated; CORS allows only the account's own sites; data is encrypted;
   permissions come only from `grant…` methods; prod resources get deletion protection and
   backups; personal data stays out of logs.
-- **Consider the Well-Architected pillars when designing** a change: operational excellence,
-  security, reliability, performance efficiency, cost optimization, sustainability. Say which
-  one a trade-off favours (design.md section 9, "Well-Architected by default").
+- **Design with the six Well-Architected pillars in mind**, whatever you are asked to build:
+  operational excellence, security, reliability, performance efficiency, cost optimization and
+  sustainability. They are this repository's design philosophy, not a checklist for one kind of
+  project. Consider all six, apply them to the technology you choose, say which pillar each
+  trade-off favours and which it gives up, and record significant trade-offs in a decision
+  record (design.md section 9, "Well-Architected by default").
 - **Database migrations are forward-only and compatible with the code already running**,
   including other projects that use the schema. Split a breaking change: add the new structure,
   ship code that uses it, remove the old structure in a later migration (design.md section 5,

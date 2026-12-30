@@ -65,7 +65,7 @@
 ===== .claude/skills/well-architected/SKILL.md =====
 ---
 name: well-architected
-description: Reviews a Launchway project or a pending change against the six AWS Well-Architected pillars the way this repository does it - pattern secure defaults, cdk-nag results and suppressions, the knowledge catalog, the cost rules and each project's "Well-Architected notes". Use for "/well-architected <project>", before a project's first prod release, when a project's architecture changes, or when asked to check a change for security, reliability or cost concerns.
+description: Reviews a Launchway project or a pending change, of any kind, against all six AWS Well-Architected pillars (operational excellence, security, reliability, performance efficiency, cost optimization, sustainability), the design philosophy of this repository. Asks general questions per pillar, applies them to the technologies the project uses, and answers from evidence - the code, the patterns' defaults, the synthesized templates and cdk-nag results, the knowledge catalog, the cost rules and the project's "Well-Architected notes". Use for "/well-architected <project>", before a project's first prod release, when a project's architecture changes, or when asked to check a design or a change against any of the pillars.
 ---
 
 # /well-architected
@@ -92,7 +92,7 @@ on a cost switch. The output is a report; fixes are proposed, not applied, unles
 |---|---|
 | Catalog (`describe_project`, `find_event`) | Routes with `auth` and `bodyValidated`; stores with `accessedBy`, `deletionProtection`, `pointInTimeRecovery`; subscriptions and their dead-letter queues; functions (`architecture`, `inVpc`, `memoryMb`, `timeoutSeconds`, triggers); `alarms`; `suppressions` with `declaredAt`; event edges; `warnings` |
 | `infra/src/*.ts` | Which `@launchway/cdk-patterns` it uses. Plain CDK in place of a pattern loses that pattern's defaults: check each one by hand |
-| `node_modules/@launchway/cdk-patterns/src/` | The secure defaults themselves: `api.ts` (IAM auth, validation, logs, throttling, CORS, WAF), `function.ts` (ARM64, JSON logs, one-month retention, tracing off by default), `queue-worker.ts` and `events.ts` (DLQ, retries, DLQ alarm), `checks.ts` (`SecureDefaults`: prod deletion protection, PITR, retain) |
+| `node_modules/@launchway/cdk-patterns/src/` | The defaults themselves, for the patterns the project uses. For example: `api.ts` (IAM auth, validation, logs, throttling, CORS, WAF), `function.ts` (ARM64, JSON logs, one-month retention, tracing off by default), `queue-worker.ts` and `events.ts` (DLQ, retries, DLQ alarm), `checks.ts` (`SecureDefaults`: prod deletion protection, PITR, retain) |
 | `<project>/infra/cdk.out/` after `pnpm synth <nx.infra>` | Synth fails on any cdk-nag error, so a passing synth means no open errors. cdk-nag warnings are in `cdk.out/validation-report.json` (`pluginReports`); `aws:cdk:warning` entries in `<stack>.metadata.json` are CDK's own warnings. Accepted findings are the catalog's `suppressions` |
 | `app/` | Error handling, retries and idempotency, what is logged (no personal data), how secrets are read (Secrets Manager only) |
 | `README.md` "Well-Architected notes" | Are the claims still true? Does the change make one false or close a listed gap? |
@@ -111,27 +111,83 @@ AWS-managed keys (no customer-managed KMS keys), NAT `none`, WAF and other paid 
 off unless approved. List such differences under "Disagreements", to raise in a pull request;
 never "fix" them.
 
-## 4. What to check, per pillar
+## 4. What to ask, per pillar
 
-- **Operational excellence:** deployed only by pipelines; every async path has a DLQ alarm, and
-  alarms have someone to notify; APIs and functions have error alarms or a stated reason not to;
-  JSON logs with limited retention; tests cover the handlers and the stack.
-- **Security:** every route `AWS_IAM` (or public with a written reason); request bodies
-  validated; CORS only `allowedOrigins`; permissions only from `grant…` (look for hand-written
-  `PolicyStatement`s and `*` resources); data encrypted; no secrets outside Secrets Manager; no
-  personal data in logs; every suppression's reason is specific and still true.
-- **Reliability:** retries and a DLQ on every async hop; consumers idempotent (events can arrive
-  twice); no dual write without an outbox (store, then publish); prod tables have deletion
-  protection and PITR; timeouts consistent (queue visibility ≥ 6 × function timeout; an API handler's timeout below
-  API Gateway's 29-second integration timeout); changes
-  safe in any deploy order (design.md section 6).
-- **Performance efficiency:** ARM64; memory and timeout sized to the work; DynamoDB access by
-  key (no `Scan` on hot paths); batch sizes; VPC only when needed.
-- **Cost optimization:** on-demand billing; nothing with a fixed monthly cost added without
-  explicit human approval (state the cost and say the switch lives in
-  `platform/config/environments.ts`, approved by the platform owners through `CODEOWNERS`);
-  alarms count ($0.10 a month each after the first 10); log retention; no NAT dependency.
-- **Sustainability:** ARM, scale to zero, limited retention, nothing idle or over-provisioned.
+The Well-Architected Framework is this repository's design philosophy for anything built in it
+(`docs/launchway/design.md` section 9 states each pillar's intent and principles). The questions
+below apply to any workload: an API, a worker, a site, a data pipeline, a batch job, a container
+service or something else. Ask every pillar's questions with the same care. For each one, work
+out what it means for the technologies the project actually uses (its `infra/src/`, the
+patterns' sources it relies on, the resources in its `cdk.out/`, its `app/`), and answer from that
+evidence. A question that doesn't apply is `ok` with a one-line reason, not left out.
+
+- **Operational excellence**
+  - Is everything defined as code, and changed only through the pipeline?
+  - Can its owners tell when it fails or degrades, from measures that matter to its users, and
+    does every alert reach someone?
+  - Are changes small and easy to reverse, for example behind a feature flag?
+  - Do tests cover the code, the infrastructure and the ways it fails?
+  - Is it clear what to do when it fails, and is that written where its owners will look?
+- **Security**
+  - Who and what can call it or reach its data? Is each one authenticated, and given only the
+    access it needs?
+  - Is every input from outside validated before it is used?
+  - Is its data protected in transit and at rest, and is personal data kept out of logs?
+  - Are secrets read at runtime from Secrets Manager, and from nowhere else?
+  - Are actions and changes recorded, so a security event could be traced?
+  - Does every accepted exception (a suppressed check, a public entry point) have a specific
+    reason that is still true?
+- **Reliability**
+  - What happens when a dependency is slow, unavailable or failing: are there timeouts, retries
+    with back-off, and a place where work that keeps failing is kept and noticed?
+  - Is it harmless for the same work to arrive or run twice?
+  - When it writes to more than one place, does a failure in between leave them consistent?
+  - Can its data be recovered after a mistake or a loss, and is prod data protected from
+    deletion?
+  - Which limits apply (quotas, concurrency, sizes, timeouts along the call path), and does it
+    stay within them as demand grows?
+  - Is the change safe in any deploy order with the projects it talks to (design.md section 6)?
+- **Performance efficiency**
+  - Do the chosen compute, storage and data access fit how the work is really done: its access
+    patterns, sizes, frequency and latency needs?
+  - Is capacity sized from measurements, and does it follow demand instead of a guess?
+  - Are the busiest paths (frequent calls, large reads, network hops) the efficient ones, for
+    example through caching or batching?
+  - Does the work run close enough to its callers and its data?
+  - Where the choice matters, was an alternative measured?
+- **Cost optimization**
+  - What does it cost idle and busy, and does the cost follow use rather than being fixed?
+  - Does it add anything with a fixed monthly cost? Then state the cost: it needs a person's
+    explicit approval, and the switch lives in `platform/config/environments.ts`, approved by the
+    platform owners through `CODEOWNERS`.
+  - Is every resource needed, and are data and logs kept only as long as they are useful?
+  - Is the cost of each option weighed against the value it brings?
+  - Can its cost be attributed to its domain and project (tags)?
+- **Sustainability**
+  - Does it use the resources it holds fully when it runs, and release them when idle?
+  - Is it the least resource-intensive approach that meets the requirement?
+  - Does it keep and move only the data it needs, each with an expiry?
+  - Does it use the more efficient options available (hardware, runtimes, managed services)
+    where they fit?
+  - Does its impact per unit of work stay flat or fall as use grows?
+
+**Examples from Launchway's own patterns.** They show how some questions translate for the
+patterns this repository has today. They are not the checklist: a project that uses other
+services, or plain CDK, needs its own translation.
+
+- Security: routes are `AWS_IAM` unless public with a written reason; CORS allows only
+  `allowedOrigins`; permissions come only from `grant…` (look for hand-written
+  `PolicyStatement`s and `*` resources).
+- Reliability: every asynchronous hop has retries and a dead-letter queue; a queue's visibility
+  timeout is at least six times its function's timeout; an API handler's timeout is below API
+  Gateway's 29-second integration timeout; no dual write without an outbox (store, then
+  publish); prod tables have deletion protection and point-in-time recovery.
+- Operational excellence: every dead-letter queue has an alarm; logs are JSON with limited
+  retention.
+- Performance efficiency and sustainability: functions on ARM64 with memory sized to the work;
+  DynamoDB read by key (no `Scan` on hot paths); a VPC only when needed.
+- Cost optimization: alarms cost $0.10 a month each after the account's first ten; NAT is off by
+  default.
 
 ## 5. Report
 
@@ -715,9 +771,12 @@ These are not suggestions. If a task seems to need breaking one, stop and ask th
   bodies are validated; CORS allows only the account's own sites; data is encrypted;
   permissions come only from `grant…` methods; prod resources get deletion protection and
   backups; personal data stays out of logs.
-- **Consider the Well-Architected pillars when designing** a change: operational excellence,
-  security, reliability, performance efficiency, cost optimization, sustainability. Say which
-  one a trade-off favours (design.md section 9, "Well-Architected by default").
+- **Design with the six Well-Architected pillars in mind**, whatever you are asked to build:
+  operational excellence, security, reliability, performance efficiency, cost optimization and
+  sustainability. They are this repository's design philosophy, not a checklist for one kind of
+  project. Consider all six, apply them to the technology you choose, say which pillar each
+  trade-off favours and which it gives up, and record significant trade-offs in a decision
+  record (design.md section 9, "Well-Architected by default").
 - **Database migrations are forward-only and compatible with the code already running**,
   including other projects that use the schema. Split a breaking change: add the new structure,
   ship code that uses it, remove the old structure in a later migration (design.md section 5,

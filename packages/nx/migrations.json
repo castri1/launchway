@@ -9,6 +9,11 @@
       "version": "0.3.1",
       "description": "Makes the TypeScript test targets run Vitest once (\"testMode\": \"run\" for the @nx/vitest plugin in nx.json), so pnpm check and pnpm test finish in a terminal instead of watching for changes.",
       "implementation": "./dist/migrations/0.3.1/run-vitest-once"
+    },
+    "well-architected-philosophy": {
+      "version": "0.5.0",
+      "description": "Presents the Well-Architected Framework as the design philosophy for anything built in the repository: replaces the Well-Architected bullet in AGENTS.md, the description and per-pillar questions of the /well-architected skill, and the subsection \"Well-Architected by default\" of docs/launchway/design.md where they are still as Launchway wrote them, and adds Launchway's decision record 0013 to docs/launchway/decisions/.",
+      "implementation": "./dist/migrations/0.5.0/well-architected-philosophy"
     }
   },
   "packageJsonUpdates": {}

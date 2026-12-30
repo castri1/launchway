@@ -42,22 +42,41 @@ pnpm synth <%= infraProject %>       # templates and cdk-nag, into infra/cdk.out
 
 ## Well-Architected notes
 
-Questions for <% if (kind === "api") { %>an API<% } else { %>a worker<% } %> project, answered for the generated starting point: update them as
-the project grows. Review with `/well-architected <%= project %>` before its first prod release.
+The six pillars of the Well-Architected Framework guide every change to this project, whatever
+it adds (`docs/launchway/design.md` section 9). Ask these questions of each change, answer them
+for the technologies it uses, and name the pillar each trade-off favours. Review with
+`/well-architected <%= project %>` before its first prod release and when its architecture changes.
+
+- **Operational excellence:** is everything code, deployed only by its pipeline? Would its owners
+  know when it fails or degrades, and could they undo a change quickly?
+- **Security:** who and what can reach it and its data, each with only the access it needs? Is
+  every outside input validated, is data encrypted, and is personal data kept out of logs?
+- **Reliability:** what happens when a dependency fails, or the same work arrives twice? Can its
+  data be recovered, and does it stay within its limits as demand grows?
+- **Performance efficiency:** do its compute, storage and data access fit how the work is really
+  done, and does its capacity follow demand?
+- **Cost optimization:** what does it cost idle and busy? Does anything add a fixed monthly cost,
+  which needs a person's explicit approval? Is everything it keeps still needed?
+- **Sustainability:** does it release resources when idle, use the least resource-intensive
+  approach that meets the need, and keep data only while it has a purpose?
+
+### The generated starting point
+
+What the generator made for <% if (kind === "api") { %>an API<% } else { %>a worker<% } %>, per pillar: keep it true as the project grows.
 
 <% if (kind === "api") { -%>
 - **Operational excellence:** deployed only by its pipeline. JSON logs kept one month; API
   Gateway logs errors only. Alarms on the API's 5XX responses and on each function's errors
-  notify the account's alerts topic. Handlers time out after 10 seconds, under API Gateway's 29.
-  *To decide:* tracing is off (it costs per trace).
-- **Security:** IAM authorization on every route; a public route needs a written reason. Is
-  every request body validated against a schema from `openapi.yaml`, by API Gateway and again in
-  the handler? Does each function's role have only the actions it calls? CORS allows only the
-  environment's `allowedOrigins`. Logs carry IDs, never customer data.
-- **Reliability:** are writes safe to retry (an idempotency key, conditional writes)? Does prod
-  data have deletion protection and backups (the patterns turn them on for prod)?
-- **Performance efficiency:** ARM64 Lambdas, 256 MB. Stage throttling at 50 requests per
-  second (burst 100) by default: is that right for this API's callers?
+  notify the account's alerts topic. *To decide:* tracing is off (it costs per trace).
+- **Security:** IAM authorization on every route; a public route needs a written reason. API
+  Gateway validates a request body against its schema from `openapi.yaml`, and the handler
+  validates it again. Each function's role has only what `grant…` methods give it. CORS allows
+  only the environment's `allowedOrigins`. Logs carry IDs, never customer data.
+- **Reliability:** handlers time out after 10 seconds, under API Gateway's 29. The patterns turn
+  on deletion protection and backups for prod data. *To decide:* how writes are made safe to
+  retry (an idempotency key, conditional writes).
+- **Performance efficiency:** ARM64 Lambdas, 256 MB. Stage throttling at 50 requests per second
+  (burst 100) by default. *To decide:* whether that suits this API's callers.
 - **Cost optimization:** usage-only API Gateway and Lambda, no fixed-cost resources. Two alarms
   (the API's 5XX and the function's errors), plus one per added function: free within the
   account's first ten, $0.10 a month each after.
@@ -74,9 +93,9 @@ the project grows. Review with `/well-architected <%= project %>` before its fir
 - **Reliability:** the subscription retries for up to an hour, then sends the event to its
   dead-letter queue; the queue retries a message three times before its own dead-letter queue. A
   replaced subscription starts from the events the bus still keeps (24 hours), so events can
-  arrive twice: is the handling idempotent (keyed on the event's ID)?
-- **Performance efficiency:** ARM64, batches of 10, partial batch failures. Does the work need
-  a VPC (`inVpc: true`)? Only for something private, such as a database.
+  arrive twice: the handling must be idempotent (keyed on the event's ID).
+- **Performance efficiency:** ARM64, batches of 10, partial batch failures. No VPC: set
+  `inVpc: true` only for something private, such as a database.
 - **Cost optimization:** usage-only SQS, EventBridge and Lambda, no fixed-cost resources. Three
   alarms (two dead-letter queues and the function's errors): free within the account's first
   ten, $0.10 a month each after.

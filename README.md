@@ -228,7 +228,8 @@ A Launchway repository is meant to be worked on by agents as comfortably as by p
 - **Guardrails.** Agents never deploy (only pipelines do), never approve prod, never turn on
   anything that costs money without a person's explicit yes, and never read secrets. The Claude
   Code settings deny deploy commands and secret files, and turn on AWS's agent plugin.
-- **Well-Architected by default:** pattern defaults, `cdk-nag` on every build, and a
+- **Well-Architected as the design philosophy:** the six pillars guide the design of whatever
+  is built, supported by pattern defaults, `cdk-nag` on every build, and a
   `/well-architected <project>` skill for reviews before a first prod release.
 
 ## Docs
